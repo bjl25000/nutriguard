@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b6b3c"/>
+      <stop offset="50%" stop-color="#2b8a5c"/>
+      <stop offset="100%" stop-color="#22c55e"/>
+    </linearGradient>
+    <radialGradient id="plateGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Background -->
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Plate -->
+  <circle cx="256" cy="300" r="160" fill="rgba(255,255,255,0.15)" stroke="rgba(255,255,255,0.3)" stroke-width="3"/>
+  <circle cx="256" cy="300" r="120" fill="none" stroke="rgba(255,255,255,0.15)" stroke-width="2"/>
+  <!-- Fork (left) -->
+  <g transform="translate(185,150) rotate(-15)" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="-4" y="0" width="8" height="160" rx="4"/>
+    <path d="M-4,0 L-4,-50 C-4,-55 4,-55 4,-50 L4,0"/>
+    <path d="M-12,0 L-12,-50 C-12,-55 -4,-55 -4,-50"/>
+    <path d="M4,0 L4,-50 C4,-55 12,-55 12,-50 L12,0"/>
+    <path d="M-20,0 L-20,-45 C-20,-50 -12,-50 -12,-45"/>
+    <path d="M12,0 L12,-45 C12,-50 20,-50 20,-45 L20,0"/>
+  </g>
+  <!-- Spoon (right) -->
+  <g transform="translate(310,150) rotate(15)" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round">
+    <rect x="-4" y="60" width="8" height="100" rx="4"/>
+    <ellipse cx="0" cy="35" rx="22" ry="30" fill="#fff" opacity="0.9"/>
+  </g>
+  <!-- Leaf on plate -->
+  <g transform="translate(270,280) rotate(20)">
+    <path d="M0,0 C10,-30 30,-60 50,-50 C40,-20 30,-5 0,0Z" fill="#fff" opacity="0.85"/>
+    <path d="M0,0 L30,-35" stroke="#2b8a5c" stroke-width="2" fill="none" opacity="0.5"/>
+  </g>
+  <!-- Small leaf -->
+  <g transform="translate(230,310) rotate(-40)">
+    <path d="M0,0 C-5,-15 -15,-30 -25,-25 C-20,-10 -15,-3 0,0Z" fill="#fff" opacity="0.7"/>
+  </g>
+</svg>
