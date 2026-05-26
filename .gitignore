@@ -1,0 +1,8 @@
+node_modules/
+.capacitor/
+android/
+.vercel/
+.claude/
+*.apk
+.DS_Store
+Thumbs.db

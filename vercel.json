@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "buildCommand": "cp nutriguard.html www/index.html && cp nutriguard.js www/ && cp nutriguard.css www/ && cp chart.umd.min.js www/ && cp sw.js www/ && cp manifest.json www/ && cp icon.svg www/",
+  "outputDirectory": "www",
+  "cleanUrls": true,
+  "routes": [
+    { "src": "/", "dest": "/index.html" },
+    { "src": "/nutriguard", "dest": "/index.html" },
+    { "src": "/(.*)", "dest": "/$1" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache" }
+      ]
+    }
+  ]
+}
