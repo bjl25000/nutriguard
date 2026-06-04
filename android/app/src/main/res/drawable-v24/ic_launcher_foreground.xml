@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+  <!-- Diamond grid lines in light gray -->
+  <path android:fillColor="#00000000" android:strokeColor="#E8E8E8" android:strokeWidth="0.4"
+      android:pathData="M0,16 L92,108 M0,36 L72,108 M0,56 L52,108 M0,76 L32,108 M16,0 L108,92 M36,0 L108,72 M56,0 L108,52 M76,0 L108,32"/>
+
+  <!-- T1: lighter blue, centered at (33,39), rotated 45° pointing SE toward the diagonal -->
+  <group android:translateX="33" android:translateY="39" android:rotation="45">
+    <path android:fillColor="#7EC8E3"
+        android:pathData="M-14,-14 L14,-14 L14,-6 L4,-6 L4,12 L-4,12 L-4,-6 L-14,-6 Z"/>
+  </group>
+
+  <!-- T2: darker blue, centered at (75,69), rotated 225° pointing NW toward the diagonal -->
+  <group android:translateX="75" android:translateY="69" android:rotation="225">
+    <path android:fillColor="#5AA3C0"
+        android:pathData="M-14,-14 L14,-14 L14,-6 L4,-6 L4,12 L-4,12 L-4,-6 L-14,-6 Z"/>
+  </group>
+</vector>

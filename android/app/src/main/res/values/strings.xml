@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">NutriGuard</string>
+    <string name="title_activity_main">NutriGuard</string>
+    <string name="package_name">com.nutriguard.app</string>
+    <string name="custom_url_scheme">com.nutriguard.app</string>
+</resources>

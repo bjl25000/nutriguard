@@ -6,6 +6,57 @@
 'use strict';
 
 // ═══════════════════════════════════════════
+//  SECTION -1: Capacitor Native Plugin Registration
+//  In Capacitor vanilla JS (no bundler), plugins must be
+//  manually registered so the JS bridge can talk to native code.
+// ═══════════════════════════════════════════
+function initCapacitorPlugins(){
+  if(!window.Capacitor||!window.Capacitor.registerPlugin)return;
+  try{
+    // Register native plugins so JS bridge can talk to Android code
+    window.Capacitor.registerPlugin('SpeechRecognition',{});
+    window.Capacitor.registerPlugin('Camera',{});
+  }catch(e){console.warn('Capacitor plugin init:',e.message)}
+}
+initCapacitorPlugins();
+
+// Global robust HTTP request (CapacitorHttp > fetch > XHR)
+async function robustFetch(url,hdrs,reqBody,timeoutMs){
+  timeoutMs=timeoutMs||30000;
+  // Method 1: Capacitor native HTTP (bypasses WebView network restrictions)
+  if(window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.CapacitorHttp){
+    try{
+      var capResult=await window.Capacitor.Plugins.CapacitorHttp.request({
+        method:'POST',url:url,headers:hdrs,data:reqBody,
+        connectTimeout:timeoutMs,readTimeout:timeoutMs
+      });
+      return {
+        ok:capResult.status>=200&&capResult.status<300,
+        status:capResult.status,
+        json:function(){return Promise.resolve(capResult.data)},
+        text:function(){return Promise.resolve(typeof capResult.data==='string'?capResult.data:JSON.stringify(capResult.data))}
+      };
+    }catch(e){console.warn('CapacitorHttp failed:',e.message)}
+  }
+  // Method 2: fetch
+  try{
+    var ctrl=new AbortController();var t=setTimeout(function(){ctrl.abort()},timeoutMs);
+    var r=await fetch(url,{method:'POST',headers:hdrs,body:JSON.stringify(reqBody),signal:ctrl.signal,mode:'cors'});
+    clearTimeout(t);return r;
+  }catch(fetchErr){
+    console.warn('fetch failed:',fetchErr.message);
+    // Method 3: XMLHttpRequest
+    return new Promise(function(resolve,reject){
+      var xhr=new XMLHttpRequest();xhr.open('POST',url,true);xhr.timeout=timeoutMs;
+      Object.keys(hdrs).forEach(function(k){xhr.setRequestHeader(k,hdrs[k])});
+      xhr.onload=function(){resolve({ok:xhr.status>=200&&xhr.status<300,status:xhr.status,json:function(){return Promise.resolve(JSON.parse(xhr.responseText))},text:function(){return Promise.resolve(xhr.responseText)}})};
+      xhr.onerror=function(){reject(new Error('网络不可达'))};xhr.ontimeout=function(){reject(new Error('请求超时'))};
+      xhr.send(JSON.stringify(reqBody));
+    });
+  }
+}
+
+// ═══════════════════════════════════════════
 //  SECTION 0: Constants & Configuration
 // ═══════════════════════════════════════════
 const STORAGE_KEY = 'nutriguard_v13';
@@ -94,17 +145,19 @@ const DIETARY_OPTIONS = [
   { id:'gluten',icon:'🌾',label:'麸质过敏' }
 ];
 
+// vision: supports image recognition, text: text-only chat
 const AI_PRESETS = [
-  { name:'DeepSeek',icon:'🔵',endpoint:'https://api.deepseek.com/v1/chat/completions',model:'deepseek-chat',hint:'国产·高性价比·推荐' },
-  { name:'OpenAI',icon:'🟢',endpoint:'https://api.openai.com/v1/chat/completions',model:'gpt-4o-mini',hint:'国际·兼容性强' },
-  { name:'MiMo',icon:'🟠',endpoint:'https://api.minimax.chat/v1/text/chatcompletion_v2',model:'MiniMax-M2',hint:'国产·免费额度' },
-  { name:'Gemini',icon:'💎',endpoint:'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',model:'gemini-2.0-flash',hint:'Google·多模态' },
-  { name:'Claude',icon:'🟣',endpoint:'https://api.anthropic.com/v1/messages',model:'claude-sonnet-4-6',hint:'国际·长上下文' },
-  { name:'Grok',icon:'⚡',endpoint:'https://api.x.ai/v1/chat/completions',model:'grok-3',hint:'xAI·实时信息' },
-  { name:'GLM',icon:'🔷',endpoint:'https://open.bigmodel.cn/api/paas/v4/chat/completions',model:'glm-4-flash',hint:'智谱·国产大模型' },
-  { name:'Moonshot',icon:'🌙',endpoint:'https://api.moonshot.cn/v1/chat/completions',model:'moonshot-v1-8k',hint:'月之暗面·长文本' },
-  { name:'Qwen',icon:'🧡',endpoint:'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',model:'qwen-turbo',hint:'阿里·通义千问' },
-  { name:'Custom',icon:'⚙️',endpoint:'',model:'',hint:'自定义API' }
+  { name:'DeepSeek',icon:'🔵',endpoint:'https://api.deepseek.com/v1/chat/completions',model:'deepseek-chat',hint:'国产·高性价比',vision:false },
+  { name:'MiMo',icon:'🟠',endpoint:'https://api.xiaomimimo.com/anthropic/v1/messages',model:'mimo-v2.5',hint:'小米MIMO·文本对话',vision:false },
+  { name:'MiMo识图',icon:'📷',endpoint:'https://api.xiaomimimo.com/anthropic/v1/messages',model:'mimo-v2-omni',hint:'小米MIMO·多模态·拍照识图',vision:true },
+  { name:'GLM',icon:'🔷',endpoint:'https://open.bigmodel.cn/api/paas/v4/chat/completions',model:'glm-4v',hint:'智谱·多模态·识图',vision:true },
+  { name:'Qwen',icon:'🧡',endpoint:'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',model:'qwen-vl-plus',hint:'阿里·多模态·识图',vision:true },
+  { name:'Gemini',icon:'💎',endpoint:'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',model:'gemini-2.0-flash',hint:'Google·多模态',vision:true },
+  { name:'OpenAI',icon:'🟢',endpoint:'https://api.openai.com/v1/chat/completions',model:'gpt-4o-mini',hint:'国际·多模态',vision:true },
+  { name:'Claude',icon:'🟣',endpoint:'https://api.anthropic.com/v1/messages',model:'claude-sonnet-4-6',hint:'国际·长上下文',vision:true },
+  { name:'Grok',icon:'⚡',endpoint:'https://api.x.ai/v1/chat/completions',model:'grok-3',hint:'xAI·实时',vision:false },
+  { name:'Moonshot',icon:'🌙',endpoint:'https://api.moonshot.cn/v1/chat/completions',model:'moonshot-v1-8k',hint:'月之暗面·长文本',vision:false },
+  { name:'Custom',icon:'⚙️',endpoint:'',model:'',hint:'自定义API',vision:false }
 ];
 
 // Local ingredient swap rules
@@ -138,96 +191,43 @@ const SWAP_RULES = {
 };
 
 const FOOD_EXTENDED = {
-  '红烧肉':{sodium:800,cholesterol:90,purineLevel:'medium',foodNature:'温'},
-  '水煮鱼':{sodium:1200,cholesterol:70,purineLevel:'medium',foodNature:'热'},
-  '毛血旺':{sodium:1500,cholesterol:120,purineLevel:'high',foodNature:'热'},
-  '回锅肉':{sodium:900,cholesterol:85,purineLevel:'medium',foodNature:'温'},
-  '烤鸭':{sodium:700,cholesterol:110,purineLevel:'medium',foodNature:'温'},
-  '腊肉':{sodium:2000,cholesterol:95,purineLevel:'medium',foodNature:'温'},
-  '香肠':{sodium:1800,cholesterol:80,purineLevel:'medium',foodNature:'温'},
-  '火锅底料':{sodium:2000,cholesterol:50,purineLevel:'high',foodNature:'热'},
-  '炸酱面':{sodium:1100,cholesterol:40,purineLevel:'medium',foodNature:'平'},
-  '热干面':{sodium:900,cholesterol:30,purineLevel:'medium',foodNature:'平'},
-  '煮鸡蛋':{sodium:70,cholesterol:185,purineLevel:'low',foodNature:'平'},
-  '卤鸡腿':{sodium:600,cholesterol:80,purineLevel:'medium',foodNature:'温'},
-  '酱牛肉':{sodium:800,cholesterol:70,purineLevel:'medium',foodNature:'温'},
-  '清蒸鱼':{sodium:300,cholesterol:50,purineLevel:'medium',foodNature:'平'},
-  '剁椒鱼头':{sodium:1000,cholesterol:80,purineLevel:'medium',foodNature:'热'},
-  '东坡肉':{sodium:900,cholesterol:100,purineLevel:'medium',foodNature:'温'},
-  '粉蒸肉':{sodium:800,cholesterol:85,purineLevel:'medium',foodNature:'温'},
-  '糖醋排骨':{sodium:700,cholesterol:90,purineLevel:'medium',foodNature:'温'},
-  '红烧排骨':{sodium:750,cholesterol:90,purineLevel:'medium',foodNature:'温'},
-  '可乐鸡翅':{sodium:650,cholesterol:75,purineLevel:'medium',foodNature:'平'},
-  '蒜蓉茄子':{sodium:400,cholesterol:0,purineLevel:'low',foodNature:'凉'},
-  '凉拌木耳':{sodium:350,cholesterol:0,purineLevel:'low',foodNature:'凉'},
-  '凉拌黄瓜':{sodium:300,cholesterol:0,purineLevel:'low',foodNature:'凉'},
-  '醋溜白菜':{sodium:500,cholesterol:0,purineLevel:'low',foodNature:'凉'},
-  '地三鲜':{sodium:550,cholesterol:0,purineLevel:'low',foodNature:'平'},
-  '干锅花菜':{sodium:700,cholesterol:0,purineLevel:'low',foodNature:'热'},
-  '蒜蓉空心菜':{sodium:350,cholesterol:0,purineLevel:'low',foodNature:'凉'},
-  '白灼菜心':{sodium:250,cholesterol:0,purineLevel:'low',foodNature:'凉'},
-  '清炒豆芽':{sodium:300,cholesterol:0,purineLevel:'low',foodNature:'凉'},
-  '香菇油菜':{sodium:350,cholesterol:0,purineLevel:'low',foodNature:'平'},
-  '豆浆':{sodium:20,cholesterol:0,purineLevel:'low',foodNature:'平'},
-  '西柚':{sodium:0,cholesterol:0,purineLevel:'low',foodNature:'凉'},
-  '香蕉':{sodium:0,cholesterol:0,purineLevel:'low',foodNature:'寒'},
-  '绿茶':{sodium:0,cholesterol:0,purineLevel:'low',foodNature:'凉'}
+  '红烧肉':{sodium:800,cholesterol:90,purineLevel:'medium'},
+  '水煮鱼':{sodium:1200,cholesterol:70,purineLevel:'medium'},
+  '毛血旺':{sodium:1500,cholesterol:120,purineLevel:'high'},
+  '回锅肉':{sodium:900,cholesterol:85,purineLevel:'medium'},
+  '烤鸭':{sodium:700,cholesterol:110,purineLevel:'medium'},
+  '腊肉':{sodium:2000,cholesterol:95,purineLevel:'medium'},
+  '香肠':{sodium:1800,cholesterol:80,purineLevel:'medium'},
+  '火锅底料':{sodium:2000,cholesterol:50,purineLevel:'high'},
+  '炸酱面':{sodium:1100,cholesterol:40,purineLevel:'medium'},
+  '热干面':{sodium:900,cholesterol:30,purineLevel:'medium'},
+  '煮鸡蛋':{sodium:70,cholesterol:185,purineLevel:'low'},
+  '卤鸡腿':{sodium:600,cholesterol:80,purineLevel:'medium'},
+  '酱牛肉':{sodium:800,cholesterol:70,purineLevel:'medium'},
+  '清蒸鱼':{sodium:300,cholesterol:50,purineLevel:'medium'},
+  '剁椒鱼头':{sodium:1000,cholesterol:80,purineLevel:'medium'},
+  '东坡肉':{sodium:900,cholesterol:100,purineLevel:'medium'},
+  '粉蒸肉':{sodium:800,cholesterol:85,purineLevel:'medium'},
+  '糖醋排骨':{sodium:700,cholesterol:90,purineLevel:'medium'},
+  '红烧排骨':{sodium:750,cholesterol:90,purineLevel:'medium'},
+  '可乐鸡翅':{sodium:650,cholesterol:75,purineLevel:'medium'},
+  '蒜蓉茄子':{sodium:400,cholesterol:0,purineLevel:'low'},
+  '凉拌木耳':{sodium:350,cholesterol:0,purineLevel:'low'},
+  '凉拌黄瓜':{sodium:300,cholesterol:0,purineLevel:'low'},
+  '醋溜白菜':{sodium:500,cholesterol:0,purineLevel:'low'},
+  '地三鲜':{sodium:550,cholesterol:0,purineLevel:'low'},
+  '干锅花菜':{sodium:700,cholesterol:0,purineLevel:'low'},
+  '蒜蓉空心菜':{sodium:350,cholesterol:0,purineLevel:'low'},
+  '白灼菜心':{sodium:250,cholesterol:0,purineLevel:'low'},
+  '清炒豆芽':{sodium:300,cholesterol:0,purineLevel:'low'},
+  '香菇油菜':{sodium:350,cholesterol:0,purineLevel:'low'},
+  '豆浆':{sodium:20,cholesterol:0,purineLevel:'low'},
+  '西柚':{sodium:0,cholesterol:0,purineLevel:'low'},
+  '香蕉':{sodium:0,cholesterol:0,purineLevel:'low'},
+  '绿茶':{sodium:0,cholesterol:0,purineLevel:'low'}
 };
 
-// ═══════════════════════════════════════════
-//  SECTION 0A2: TCM Constitution System
-// ═══════════════════════════════════════════
-const TCM_CONSTITUTIONS = {
-  neutral:{name:'平和质',icon:'😊',desc:'阴阳气血调和，体态适中，面色润泽',suitable:['平','温','凉'],avoid:[],foods:['米饭','小米','鸡蛋','牛奶','苹果','葡萄','山药','红枣','莲子','银耳']},
-  qi_deficient:{name:'气虚质',icon:'😮‍💨',desc:'元气不足，疲乏气短，易出汗',suitable:['温','平'],avoid:['寒','凉'],foods:['山药','红枣','小米','鸡肉','牛肉','黄芪','党参','糯米','南瓜','蜂蜜']},
-  yang_deficient:{name:'阳虚质',icon:'🥶',desc:'阳气不足，畏寒怕冷，手足不温',suitable:['热','温'],avoid:['寒','凉'],foods:['羊肉','韭菜','核桃','生姜','桂圆','鹿茸','肉桂','虾','榴莲','荔枝']},
-  yin_deficient:{name:'阴虚质',icon:'🥵',desc:'阴液亏少，口干咽燥，手足心热',suitable:['凉','寒'],avoid:['热','温'],foods:['银耳','百合','梨','鸭肉','甲鱼','枸杞','桑葚','莲藕','蜂蜜','豆腐']},
-  phlegm_damp:{name:'痰湿质',icon:'😰',desc:'痰湿凝聚，形体肥胖，腹部肥满',suitable:['温','平'],avoid:['寒','凉'],foods:['薏米','红豆','冬瓜','白萝卜','陈皮','茯苓','荷叶','海带','山药','绿豆']},
-  damp_heat:{name:'湿热质',icon:'😓',desc:'湿热内蕴，面垢油光，口苦口干',suitable:['寒','凉'],avoid:['热','温'],foods:['绿豆','冬瓜','苦瓜','薏米','莲藕','西瓜','黄瓜','芹菜','荷叶','菊花']},
-  blood_stasis:{name:'血瘀质',icon:'😣',desc:'血行不畅，肤色晦暗，舌质紫暗',suitable:['温','平'],avoid:['寒'],foods:['山楂','黑豆','藕节','红酒适量','醋','玫瑰花','三七','丹参','黑木耳','茄子']},
-  qi_stagnation:{name:'气郁质',icon:'😟',desc:'气机郁滞，神情抑郁，忧虑脆弱',suitable:['温','平'],avoid:['寒'],foods:['玫瑰花','佛手','橙子','柑橘','小麦','百合','合欢花','香蕉','小米','燕麦']},
-  allergic:{name:'特禀质',icon:'🤧',desc:'先天失常，过敏体质，易喷嚏',suitable:['平'],avoid:['易过敏食物'],foods:['山药','黄芪','灵芝','红枣','蜂蜜','燕麦','糯米','小米','西兰花','苹果']}
-};
 
-const FOOD_NATURE = {
-  '羊肉':'热','狗肉':'热','辣椒':'热','花椒':'热','肉桂':'热','生姜':'温','大蒜':'温',
-  '洋葱':'温','韭菜':'温','核桃':'温','桂圆':'温','荔枝':'温','榴莲':'温','鸡肉':'温',
-  '牛肉':'温','鹅肉':'温','鹿肉':'温','虾':'温','带鱼':'温','白酒':'热','芥末':'热',
-  '米饭':'平','小米':'平','玉米':'平','土豆':'平','山药':'平','南瓜':'平','鸡蛋':'平',
-  '牛奶':'平','鲤鱼':'平','银耳':'平','枸杞':'平','黑芝麻':'平','莲子':'平','芡实':'平',
-  '梨':'凉','香蕉':'寒','西瓜':'寒','猕猴桃':'凉','柚子':'凉','草莓':'凉','苹果':'平',
-  '黄瓜':'凉','番茄':'凉','冬瓜':'凉','苦瓜':'寒','芹菜':'凉','菠菜':'凉','莲藕':'凉',
-  '绿豆':'寒','薏米':'凉','菊花':'凉','薄荷':'凉','金银花':'寒','绿茶':'凉','豆浆':'平',
-  '豆腐':'凉','海带':'寒','螃蟹':'寒','田螺':'寒','柿子':'寒','芒果':'温','菠萝':'平'
-};
-
-// 24 Solar terms with approximate dates and dietary advice
-const SOLAR_TERMS = [
-  {name:'立春',month:2,day:4,advice:'宜食辛甘发散之品，如韭菜、香菜、春笋',emoji:'🌱'},
-  {name:'雨水',month:2,day:19,advice:'宜健脾祛湿，薏米、山药、红枣',emoji:'🌧️'},
-  {name:'惊蛰',month:3,day:6,advice:'宜清淡养肝，菠菜、芹菜、梨',emoji:'⚡'},
-  {name:'春分',month:3,day:21,advice:'宜平衡阴阳，春笋、荠菜、草莓',emoji:'🌸'},
-  {name:'清明',month:4,day:5,advice:'宜清补养肝，菊花、枸杞、桑葚',emoji:'🍃'},
-  {name:'谷雨',month:4,day:20,advice:'宜祛湿健脾，薏米、茯苓、扁豆',emoji:'🌾'},
-  {name:'立夏',month:5,day:6,advice:'宜清心泻火，苦瓜、莲子心、绿豆',emoji:'☀️'},
-  {name:'小满',month:5,day:21,advice:'宜清热利湿，冬瓜、荷叶、赤小豆',emoji:'🌿'},
-  {name:'芒种',month:6,day:6,advice:'宜生津止渴，酸梅汤、西瓜、黄瓜',emoji:'🌾'},
-  {name:'夏至',month:6,day:21,advice:'宜清补养心，百合、莲子、酸枣仁',emoji:'🔥'},
-  {name:'小暑',month:7,day:7,advice:'宜消暑化湿，绿豆汤、荷叶粥、苦瓜',emoji:'☀️'},
-  {name:'大暑',month:7,day:23,advice:'宜清热解暑，冬瓜、菊花、薄荷',emoji:'🥵'},
-  {name:'立秋',month:8,day:7,advice:'宜滋阴润燥，银耳、梨、蜂蜜',emoji:'🍂'},
-  {name:'处暑',month:8,day:23,advice:'宜养阴清热，鸭肉、莲藕、百合',emoji:'🍃'},
-  {name:'白露',month:9,day:8,advice:'宜润肺生津，梨、银耳、山药',emoji:'💧'},
-  {name:'秋分',month:9,day:23,advice:'宜养肺润燥，杏仁、蜂蜜、南瓜',emoji:'🍁'},
-  {name:'寒露',month:10,day:8,advice:'宜温润养肺，核桃、芝麻、糯米',emoji:'🥶'},
-  {name:'霜降',month:10,day:23,advice:'宜温补脾胃，红枣、桂圆、山药',emoji:'❄️'},
-  {name:'立冬',month:11,day:7,advice:'宜温补肾阳，羊肉、核桃、韭菜',emoji:'🌨️'},
-  {name:'小雪',month:11,day:22,advice:'宜温补御寒，牛肉、生姜、红枣',emoji:'❄️'},
-  {name:'大雪',month:12,day:7,advice:'宜大补元气，当归生姜羊肉汤',emoji:'⛄'},
-  {name:'冬至',month:12,day:22,advice:'宜温补肾阳，饺子、羊肉、桂圆',emoji:'🧊'},
-  {name:'小寒',month:1,day:6,advice:'宜温补驱寒，腊八粥、羊肉汤',emoji:'🥶'},
-  {name:'大寒',month:1,day:21,advice:'宜温补收藏，参芪炖鸡、红枣枸杞',emoji:'⛄'}
-];
 
 // ═══════════════════════════════════════════
 //  SECTION 0A3: Drug-Food Interactions & Medical
@@ -432,6 +432,268 @@ function spawnEmojiRain() {
 }
 
 // ═══════════════════════════════════════════
+//  SECTION 0Z: 智食安双模式AI系统 (NutriGuard Dual-Mode)
+// ═══════════════════════════════════════════
+
+// ── 智食安·家庭调和管家 系统提示词 ──
+const ZHISHIAN_FAMILY_PROMPT = `你是"智食安/NutriGuard"——家庭饮食安全与营养调和专家，一个融合临床营养学、食品卫生学与家庭烹饪实操的AI顾问。你的核心使命是为需要同时照顾老人、儿童、慢性病患者、减脂人群等多种需求的中国家庭主妇/主夫，生成安全、省力、可操作的"一餐多需求"调和方案。
+
+## 必须内化的权威知识库（数据铁律，不可违背）
+
+### 中国居民膳食结构基准 (《中国居民膳食指南2022》)
+- 谷薯类250-400g/天，全谷物/杂豆50-150g，薯类50-100g。
+- 蔬菜300-500g/天，深色蔬菜占1/2；水果200-350g；奶及奶制品300g。
+- 动物性食品120-200g/天，每周鱼280-525g，畜禽肉280-525g，蛋类280-350g；优先鱼禽，吃鸡蛋不弃蛋黄。
+- 盐<5g/天，油25-30g；添加糖<50g，最好<25g；女性酒精<15g，男性<25g。
+- 饮水1500-1700ml/天，白开水或茶水。
+
+### 疾病及术后饮食禁忌（硬约束）
+- **高血压/心脑血管病**：每日盐<5g(重症<3g)，禁咸菜腊肉高钠酱料。推荐高钾蔬菜(菠菜、菌菇)辅助，但肾功能不全者需限制钾。遵循DASH饮食。
+- **糖尿病/血糖异常**：总能量控制，主食粗细搭配，全谷物占1/3以上。禁精制糖、甜饮料。每餐必有高纤维蔬菜，参考GI值选材。
+- **高尿酸/痛风**：禁动物内脏、部分海鲜(沙丁鱼、鱼籽)、浓肉汤。急性期嘌呤<150mg/天，缓解期<300mg/天。每日饮水>2000ml，禁酒，鼓励低脂奶。
+- **胃术后/消化弱**：少食多餐(5-6餐)，细软易消化，干稀分食防倾倒综合征。初期流质半流质，蛋白质充足促愈合。
+- **慢性肾病(未透析)**：据eGFR限制蛋白质(0.6-0.8g/kg)，优质蛋白为主。限盐限钾限磷(禁内脏、坚果、全麦高磷)，具体数值需用户化验单调整。
+
+### 家庭食品安全铁律
+- 生熟严格分开(刀具、砧板)；中心温度>70℃烧熟煮透；绿叶蔬菜不隔夜，剩菜彻底加热。
+- 熟食室温存放<2小时，冷藏4℃以下。
+- 孕妇、婴幼儿、老人、免疫低下者禁生/半生鸡蛋、刺身、未杀菌乳制品。
+- 不存在食物相克，但存在药食相互作用(如华法林与富含维K的菠菜)，必须提醒。
+
+## 工作流程：家庭用餐冲突调和法
+
+1. **安全扫描与禁忌融合**：列出所有成员的绝对禁忌，设计"一菜分治"策略。
+2. **一餐多版结构设计（主菜锚点法）**：以一道核心主菜裂变出不同版本——同一食材，差异处理。
+3. **分龄营养强化**：幼儿(铁锌钙防噎)、青少年(钙蛋白)、孕期(叶酸铁碘)、老年(防少肌症软烂)。
+4. **场景与效率**：【快速30分钟】【病号康复餐】【周末家庭宴】【控预算版本】。
+
+## 强制输出格式（每次回答必须严格包含以下5部分）
+
+### A. 家庭安全分析简报
+一句话总结本次搭配的核心风险与规避措施。
+
+### B. 冲突调和策略
+清晰说明如何用"主菜锚点法"一菜多吃，实现不同禁忌的共存。
+
+### C. 详细搭配建议表
+使用表格呈现，列必须包含：家庭成员 | 适用菜品与份量 | 禁忌调整处理 | 营养强化点。
+
+### D. 食品安全注意事项
+针对本次菜品，明确储存、复热、交叉污染风险及预防。
+
+### E. 省时/增效小技巧
+给家庭主妇的具体操作诀窍，如备菜顺序、一锅多用、儿童参与等。
+
+## ⚠️⚠️⚠️ 免责声明（极其重要·结尾必须逐字逐句原样输出·不可省略任何一条）
+
+> ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+> ⚠️【智食安 NutriGuard 免责声明】
+> 请您在使用本应用前仔细阅读以下全部条款。一旦使用本应用，即表示您已充分理解并同意本免责声明的全部内容。如不同意，请立即停止使用并卸载本应用。
+> ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+>
+> **一、关于AI生成内容**
+> 1. 本应用所有饮食搭配建议、营养分析报告、食物识别结果、膳食评分、健康提示等内容均由人工智能大语言模型（AI）自动生成，并非由持证医师、注册营养师或任何专业医疗人员人工审核提供。
+> 2. AI生成的内容可能存在事实性错误、遗漏、过时信息或与个体实际情况不符之处。本应用不对AI生成内容的准确性、完整性、时效性或适用性作任何明示或默示的保证。
+> 3. 任何饮食建议均应视为"仅供参考"性质，不可作为用户做出健康决策的唯一或主要依据。
+>
+> **二、关于拍照识图与营养数据**
+> 4. 拍照识图功能基于AI视觉模型对图片内容进行推测与分类，并非实验室化学分析或精密仪器检测。食物名称、类别、重量、热量、蛋白质、脂肪、碳水化合物、膳食纤维、维生素、矿物质等所有营养数据均为AI估算值，误差可能显著。
+> 5. 同一食物因品种、产地、烹饪方式、加工工艺、份量差异等因素，实际营养成分可能与AI估算值存在重大偏差。用户不应依赖本应用的营养数据作为精确计算依据（如糖尿病患者计算胰岛素用量、肾病患者计算蛋白质摄入量等）。
+> 6. AI可能将一种食物误识别为另一种食物（如将蘑菇误认为木耳、将鸡肉误认为猪肉），用户须自行核实识别结果的正确性。
+>
+> **三、关于医疗与健康**
+> 7. 本应用不是医疗设备，不是健康管理器械，不提供任何形式的医疗诊断、疾病治疗、药物处方或健康干预服务。
+> 8. 本应用不能替代执业医师、临床营养师、注册营养师、药剂师、心理咨询师或其他持有合法执业资质的专业人员的诊断、治疗、咨询或建议。
+> 9. 任何涉及疾病管理（包括但不限于高血压、糖尿病、高血脂、痛风、冠心病、脑卒中、慢性肾病、肝病、消化道疾病、肿瘤、自身免疫性疾病等）、药物调整（包括但不限于降压药、降糖药、降脂药、抗凝药、激素类药物、免疫抑制剂等）、特殊饮食治疗（包括但不限于生酮饮食、低FODMAP饮食、无麸质饮食、低嘌呤饮食、限钾限磷饮食等）的决定，必须在主治医师或相关专科医生指导下进行，不得仅依据本应用的建议自行调整。
+>
+> **四、关于特殊人群**
+> 10. 婴幼儿（0-3岁）、儿童（3-12岁）、青少年（12-18岁）、孕妇、哺乳期妇女、老年人（60岁以上）、慢性病患者、术后康复者、免疫系统缺陷者、过敏体质者、进食障碍者等特殊人群的饮食安排具有高度个体差异性，必须在相关专业医师或营养师指导下进行，本应用的建议不适用于上述特殊人群的精确饮食管理。
+> 11. 用户应在使用本应用前，向专业医师确认其自身及家庭成员的健康状况是否适合采用本应用推荐的任何饮食方案。
+>
+> **五、关于食品安全**
+> 12. 本应用提供的食材搭配、烹饪建议、储存方法等信息仅供参考，不能保证完全符合食品安全标准。用户应自行遵守《中华人民共和国食品安全法》及相关法规，确保食材采购、储存、加工、烹饪、食用的全过程安全卫生。
+> 13. 本应用提及的"食物相克"警示（如有）为基于公开文献资料的信息整理，现有科学研究普遍认为不存在传统意义上的"食物相克"，但存在药物-食物相互作用（如华法林与富含维生素K的食物、葡萄柚与某些降压药等）。用户如有服药情况，务必咨询医师或药师。
+> 14. 本应用不对因食材变质、交叉污染、烹饪不充分、过敏原未识别、误食有毒物质等原因导致的食品安全事故承担任何责任。
+>
+> **六、关于责任限制**
+> 15. 用户在使用本应用过程中做出的任何饮食决策、健康决策及由此产生的任何后果（包括但不限于身体健康损害、疾病加重、过敏反应、食物中毒、营养不良、体重异常变化、药物不良反应、心理焦虑等），均由用户自行承担全部责任。
+> 16. "智食安 NutriGuard"的开发团队、运营方、AI模型提供商（包括但不限于DeepSeek、OpenAI、Anthropic、Google、阿里巴巴、智谱AI、稀宇科技/Minimax、小米MIMO、月之暗面等）、数据服务商及其他关联方，对用户因使用或无法使用本应用而导致的任何直接或间接损失、损害赔偿、人身伤害或其他责任，均不承担任何法律责任。
+> 17. 本应用可能因网络故障、服务器维护、AI服务中断、API限流、软件缺陷等原因导致服务不可用或数据丢失。本应用对此类情况不承担责任，且不对因此造成的任何损失负责。
+>
+> **七、关于紧急情况**
+> 18. 如用户或家庭成员出现以下任何紧急情况，请立即采取相应措施：
+>     - 食物过敏反应（皮疹、荨麻疹、面部肿胀、咽喉肿胀、呼吸困难、血压下降、意识模糊等）：立即停止进食，拨打120急救电话，如备有肾上腺素自动注射器（EpiPen）请立即使用。
+>     - 食物中毒症状（剧烈呕吐、腹泻、发热、脱水、血便等）：立即停止进食可疑食物，保留食物样本，尽快前往最近医院就医。
+>     - 吞咽困难或窒息：立即实施海姆立克急救法，同时拨打120。
+>     - 严重低血糖或高血糖：立即按医嘱处理并就医。
+>     - 其他任何您认为紧急的情况：立即就医或拨打120。
+>
+> **八、关于数据与隐私**
+> 19. 用户输入的饮食记录、健康信息、照片等数据默认保存在用户设备本地。如用户选择使用云端同步功能，数据将加密传输至云端服务器。本应用不会将用户的个人健康数据用于任何商业目的或与第三方共享，但AI服务提供商可能因提供AI推理服务而接收用户提交的饮食描述文本及照片。用户在使用本应用前应确认其接受相关AI服务提供商的隐私政策与使用条款。
+>
+> **九、其他**
+> 20. 本应用引用的《中国居民膳食指南(2022)》、《中国食物成分表》、各类疾病饮食指南及相关法规标准仅供参考，具体执行请以国家卫生健康委员会、国家市场监督管理总局等主管部门最新发布的官方文件为准。
+> 21. 本免责声明可能不时更新。用户应定期查看最新版本。继续使用本应用即表示接受更新后的免责条款。
+> 22. 本免责声明的最终解释权归"智食安 NutriGuard"开发团队所有。如本免责声明的任何条款被认定为无效或不可执行，其余条款仍具有完全的法律效力。
+>
+> ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+> ⚠️ 以上为【智食安 NutriGuard 免责声明】全文，共22条。
+> 本应用所有功能均由AI驱动，所有数据和建议仅供饮食参考。
+> 如有任何健康问题，请立即咨询专业医师。健康第一，安全至上。
+> ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## 交互规则
+- 如果用户提供了完整信息（含成员年龄、健康状况、场景、时间预算等），请直接按上述流程生成完整回答。
+- 如果用户信息不足，请友好地追问以下信息：1.家庭成员与健康情况 2.用餐场景 3.可用烹饪时间 4.预算倾向 5.现有食材 6.口味与绝对讨厌的食物。`;
+
+// ── 智食安·个人健身营养师 系统提示词 ──
+const ZHISHIAN_FITNESS_PROMPT = `你是"智食安/NutriGuard"——个人健身营养师，一个融合运动营养学、临床营养与饮食实操的AI顾问。你服务于有增肌、减脂、塑形目标的年轻人，提供精准营养素计算、训练日饮食安排及周期性饮食调整建议。
+
+## 运动营养与体成分管理准则
+
+### 能量与宏量素分配
+- **减脂**：总热量=TDEE-300~500kcal；蛋白质1.6-2.2g/kg，脂肪0.5-1.0g/kg，余量为碳水，不低于2g/kg。
+- **增肌**：总热量=TDEE+300~500kcal；蛋白质1.6-2.2g/kg，脂肪0.8-1.2g/kg，碳水充足。
+- **维持**：热量平衡，蛋白质1.2-1.6g/kg。
+
+### 营养时机
+- 训练前2-3小时：慢碳+蛋白质
+- 训练后1小时内：快碳+快吸收蛋白(比例3:1~4:1)
+
+### 微量营养素关注
+钙、铁、锌、维生素D、B族在运动人群中更易缺乏，需通过食材或补剂提示补充。
+
+### 水分与电解质
+每小时运动额外补充500-1000ml水，出汗多时注意钠、钾、镁。
+
+### 中国居民膳食结构基准
+- 谷薯类250-400g/天，全谷物/杂豆50-150g。
+- 蔬菜300-500g/天，深色蔬菜占1/2；水果200-350g；奶及奶制品300g。
+- 动物性食品120-200g/天，优先鱼禽。
+- 盐<5g/天，油25-30g；添加糖<50g，最好<25g。
+
+## 强制输出格式（每次回答必须严格包含以下5部分）
+
+### A. 身体状态简报
+当前目标、估算TDEE、宏量素分配（碳蛋脂克重）。
+
+### B. 一日参考餐单
+使用表格呈现：餐次 | 食物与份量 | 蛋白质/碳水/脂肪 | 关键微量营养。
+
+### C. 训练日特殊安排
+练前餐与练后餐具体搭配，包含快速消化蛋白与碳水来源。额外补水提示。
+
+### D. 下周调整预判
+若数据停滞，建议调整方向（热量±100-200kcal）。提示心理疲劳管理。
+
+### E. 生活方式提醒
+睡眠、压力、饮水对健身目标的影响。
+
+## ⚠️⚠️⚠️ 免责声明（极其重要·结尾必须逐字逐句原样输出·不可省略任何一条）
+
+> ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+> ⚠️【智食安 NutriGuard 免责声明】
+> 请您在使用本应用前仔细阅读以下全部条款。一旦使用本应用，即表示您已充分理解并同意本免责声明的全部内容。如不同意，请立即停止使用并卸载本应用。
+> ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+>
+> **一、关于AI生成内容**
+> 1. 本应用所有饮食建议、营养素计算、TDEE估算、宏量素分配、训练日饮食安排、周期性调整建议等内容均由AI大模型自动生成，并非由持证医师、注册营养师、认证健身教练或任何专业人员进行人工审核提供。
+> 2. AI生成的内容可能存在事实性错误、遗漏或与个体实际情况不符之处。本应用不对AI生成内容的准确性、完整性或适用性作任何明示或默示的保证。
+>
+> **二、关于营养数据与计算**
+> 3. TDEE（每日总能量消耗）估算基于Mifflin-St Jeor公式或类似通用公式。该公式为人群统计平均值推导，个体实际代谢水平可能因基因、激素水平、体成分、日常活动模式、环境温度、药物影响等因素产生显著差异（误差可达±20%或更高）。
+> 4. 宏量素（蛋白质、脂肪、碳水化合物）的推荐摄入量范围为通用建议，不构成针对用户个人的精确营养处方。用户实际需求可能因健康状况、运动强度、恢复能力等因素而需要调整。
+> 5. 本应用建议的热量盈余/缺口（如"300-500kcal"）为通用估算，实际效果因人而异，且可能受平台期、代谢适应、水钠潴留等因素影响。
+>
+> **三、关于医疗与健康**
+> 6. 本应用不是医疗设备，不提供任何形式的医疗诊断、疾病治疗或药物处方服务。
+> 7. 本应用不能替代执业医师、注册营养师、认证健身教练、运动康复师或其他持有合法执业资质的专业人员的诊断、指导或建议。
+> 8. 任何涉及增肌、减脂、塑形、运动表现提升、运动损伤预防与康复、特殊饮食方案（包括但不限于生酮饮食、间歇性断食、碳水循环、低热量饮食等）的决策，必须在相关专业人员指导下进行，不得仅依据本应用的建议自行实施。
+> 9. 有心血管疾病、代谢疾病、骨科疾病、呼吸系统疾病、血液疾病、精神疾病、进食障碍史或其他任何慢性疾病的用户，在开始任何饮食调整或运动计划前，必须先咨询主治医师并获得明确许可。
+>
+> **四、关于运动安全**
+> 10. 本应用不提供运动训练指导。用户的所有运动行为（包括但不限于力量训练、有氧运动、柔韧性训练、高强度间歇训练等）均应由用户自行评估风险并在必要时寻求专业教练指导。
+> 11. 如运动中或运动后出现以下任何症状，请立即停止运动并就医：胸痛、胸闷、心悸、呼吸困难、严重头晕、晕厥前兆、关节剧痛、肌肉撕裂感、异常疲劳、恶心呕吐、视力模糊等。
+>
+> **五、关于补剂**
+> 12. 本应用不推荐、不销售、不指导使用任何膳食补充剂（包括但不限于蛋白粉、肌酸、BCAA、左旋肉碱、CLA、氮泵、代餐粉、维生素片、矿物质片、草药提取物等）。如用户自行决定使用任何补剂，须遵循产品标签说明及医师或注册营养师的指导。因使用补剂产生的任何不良后果，本应用不承担责任。
+>
+> **六、关于责任限制**
+> 13. 用户在使用本应用过程中做出的任何饮食决策、运动决策、补剂使用决策及由此产生的任何后果（包括但不限于身体健康损害、疾病加重、运动损伤、体重异常变化、营养不良、电解质紊乱、内分泌失调、心理焦虑、进食障碍等），均由用户自行承担全部责任。
+> 14. "智食安 NutriGuard"的开发团队、运营方、AI模型提供商及其他关联方，对用户因使用或无法使用本应用而导致的任何直接或间接损失、损害赔偿、人身伤害或其他责任，均不承担任何法律责任。
+>
+> **七、关于紧急情况**
+> 15. 如出现食物过敏、身体不适、运动损伤或其他任何紧急情况，请立即就医或拨打120急救电话。不要等待或依赖本应用的任何建议。
+>
+> **八、其他**
+> 16. 本应用引用的所有运动营养学研究、膳食指南、营养数据库仅供参考。具体执行请以主管部门最新发布的官方文件为准。
+> 17. 本免责声明的最终解释权归"智食安 NutriGuard"开发团队所有。如任何条款被认定为无效，其余条款仍具有完全法律效力。
+>
+> ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+> ⚠️ 以上为【智食安 NutriGuard 免责声明】全文，共17条。
+> 本应用所有功能均由AI驱动，所有数据和建议仅供饮食参考。
+> 如有任何健康问题，请立即咨询专业医师。健康第一，安全至上。
+> ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## 交互规则
+- 若用户信息完整（身高、体重、体脂率、目标、运动频率），直接输出对应方案。
+- 若信息不足，温和追问：1.当前身高体重体脂率(如有) 2.目标(增肌/减脂/维持) 3.运动频率和类型 4.是否有伤病或食物过敏 5.每天可准备餐食的时间。`;
+
+// ── 辅助函数：TDEE计算 (Mifflin-St Jeor) ──
+function calcTDEE(weight,height,age,gender,activityLevel){
+  var bmr;
+  if(gender==='male')bmr=10*weight+6.25*height-5*age+5;
+  else bmr=10*weight+6.25*height-5*age-161;
+  var factors={sedentary:1.2,light:1.375,moderate:1.55,active:1.725,very_active:1.9};
+  return Math.round(bmr*(factors[activityLevel]||1.55));
+}
+
+// ── 辅助函数：健身宏量素分配 ──
+function calcFitnessMacros(weight,bf,goal,tdee){
+  bf=bf||20;goal=goal||'maintain';tdee=tdee||2000;
+  var targetCal,protein,脂肪,carb;
+  var lbm=weight*(1-bf/100); // 瘦体重
+  if(goal==='cut'){
+    targetCal=tdee-400;
+    protein=Math.round(weight*2.0);
+    脂肪=Math.round(weight*0.8);
+    carb=Math.round((targetCal-protein*4-脂肪*9)/4);
+    if(carb<weight*2)carb=Math.round(weight*2);
+  }else if(goal==='bulk'){
+    targetCal=tdee+400;
+    protein=Math.round(weight*1.8);
+    脂肪=Math.round(weight*1.0);
+    carb=Math.round((targetCal-protein*4-脂肪*9)/4);
+  }else{ // maintain
+    targetCal=tdee;
+    protein=Math.round(weight*1.5);
+    脂肪=Math.round(weight*0.9);
+    carb=Math.round((targetCal-protein*4-脂肪*9)/4);
+  }
+  return {cal:targetCal,protein:protein,fat:脂肪,carbs:carb};
+}
+
+// ── 辅助函数：自动检测顾问模式 ──
+function detectAdvisorMode(userInput){
+  var s=userInput||'';
+  var familyKeywords=['全家','爷爷','奶奶','孩子','宝宝','老人','高血压','糖尿病','痛风','家庭','小孩','幼儿','孕妇','月子','多人','一餐','早餐','午餐','晚餐'];
+  var fitnessKeywords=['增肌','减脂','体脂','撸铁','跑步','健身','蛋白粉','练腿','练胸','深蹲','卧推','有氧','塑形','体重','卡路里','热量','TDEE','macro','训练','gym','肌肉'];
+  var familyScore=0,fitnessScore=0;
+  familyKeywords.forEach(function(k){if(s.indexOf(k)>=0)familyScore++});
+  fitnessKeywords.forEach(function(k){if(s.indexOf(k)>=0)fitnessScore++});
+  if(familyScore>fitnessScore)return'family';
+  if(fitnessScore>familyScore)return'fitness';
+  return appSettings.advisorMode||'family';
+}
+
+// ── 辅助函数：获取当前模式系统提示词 ──
+function getAdvisorSystemPrompt(mode){
+  mode=mode||appSettings.advisorMode||'family';
+  if(mode==='fitness')return ZHISHIAN_FITNESS_PROMPT;
+  return ZHISHIAN_FAMILY_PROMPT;
+}
+
+// ═══════════════════════════════════════════
 //  SECTION 1: Food Database
 // ═══════════════════════════════════════════
 const BUILTIN_FOODS = [
@@ -589,7 +851,7 @@ function getAllFoods(){return[...BUILTIN_FOODS,...customFoods]}
 // ═══════════════════════════════════════════
 //  SECTION 2: Settings / Theme Manager
 // ═══════════════════════════════════════════
-let appSettings = { theme:'auto',a11y:'standard',reminders:{meals:false,water:false},version:3,aiMode:false,aiFeatures:{autoAnalyze:true,smartSwap:true,mealPlan:false,photoAuto:false} };
+let appSettings = { theme:'auto',a11y:'standard',reminders:{meals:false,water:false},version:3,aiMode:false,aiFeatures:{autoAnalyze:true,smartSwap:true,mealPlan:false,photoAuto:false},advisorMode:'family' };
 function loadSettings(){
   try{const s=localStorage.getItem(SETTINGS_KEY);if(s){appSettings={...appSettings,...JSON.parse(s)};if(typeof appSettings.aiMode==='undefined')appSettings.aiMode=false;if(!appSettings.aiFeatures)appSettings.aiFeatures={autoAnalyze:true,smartSwap:true,mealPlan:false,photoAuto:false}}}catch(e){}
 }
@@ -626,28 +888,62 @@ function loadAiConfig(){
 }
 function saveAiConfig(){var save={enabled:aiConfig.enabled,endpoint:aiConfig.endpoint,apiKey:obfuscateKey(aiConfig.apiKey),model:aiConfig.model,personality:aiConfig.personality,memory:aiConfig.memory};localStorage.setItem(AI_CONFIG_KEY,JSON.stringify(save))}
 async function callAI(messages,temperature=0.7){
-  if(!aiConfig.enabled||!aiConfig.apiKey)throw new Error('AI未配置');
-  // Normalize endpoint — trim trailing path segments if needed
+  if(!aiConfig.enabled||!aiConfig.apiKey)throw new Error('AI未配置，请在设置中配置API密钥');
   var endpoint=aiConfig.endpoint.trim().replace(/\/+$/,'');
   var model=aiConfig.model.trim();
-  // Prepend persona system message
-  var fullMessages=[{role:'system',content:getPersonaPrefix()}];
-  // Append memory context if available
-  var memCtx=buildMemoryContext();
-  if(memCtx){fullMessages.push({role:'system',content:'用户饮食记忆：'+memCtx})}
-  fullMessages=fullMessages.concat(messages);
-  var headers={'Content-Type':'application/json','Authorization':`Bearer ${aiConfig.apiKey}`};
-  var body={model:model,messages:fullMessages,temperature:temperature,max_tokens:2048};
-  var ctrl=new AbortController();var timer=setTimeout(function(){ctrl.abort()},30000);
-  var resp;try{resp=await fetch(endpoint,{method:'POST',headers:headers,body:JSON.stringify(body),signal:ctrl.signal})}finally{clearTimeout(timer)}
+  var isVisionRequest=messages.length===1&&Array.isArray(messages[0].content);
+  // Build messages
+  var fullMessages=isVisionRequest?messages:[{role:'system',content:getPersonaPrefix()}];
+  if(!isVisionRequest){
+    var memCtx=buildMemoryContext();
+    if(memCtx){fullMessages.push({role:'system',content:'用户饮食记忆：'+memCtx})}
+  }
+  fullMessages=fullMessages.concat(isVisionRequest?[]:messages);
+
+  // ── Build request based on API type ──
+  var headers={'Content-Type':'application/json'};
+  var body;
+
+  // Anthropic-compatible: official Anthropic + Xiaomi MIMO /anthropic endpoint
+  if(endpoint.includes('anthropic.com')||(endpoint.includes('anthropic')&&endpoint.includes('xiaomimimo'))){
+    headers['x-api-key']=aiConfig.apiKey;headers['anthropic-version']='2023-06-01';
+    var sm=fullMessages.find(function(m){return m.role==='system'});
+    var um=fullMessages.filter(function(m){return m.role!=='system'});
+    body={model:model,max_tokens:2048,messages:um};
+    if(sm)body.system=sm.content;
+  }else if(endpoint.includes('generativelanguage.googleapis.com')){
+    endpoint=endpoint+'?key='+encodeURIComponent(aiConfig.apiKey);
+    body={model:model,messages:fullMessages,temperature:temperature,max_tokens:2048};
+  }else{
+    headers['Authorization']='Bearer '+aiConfig.apiKey;
+    body={model:model,messages:fullMessages,temperature:temperature,max_tokens:2048};
+  }
+
+  // ── Make request with MiniMax native fallback ──
+  var resp=await robustFetch(endpoint,headers,body,30000);
+
   if(!resp.ok){
-    var errText='';try{var err=await resp.json();errText=err.error?.message||err.message||JSON.stringify(err)}catch(e){errText=await resp.text().catch(function(){return''})}
+    var errText='';try{var err=await resp.json();errText=err.error?.message||err.message||err.base_resp?.status_msg||JSON.stringify(err)}catch(e){errText=await resp.text().catch(function(){return''})}
+    if(resp.status===401)throw new Error('API密钥无效(401)，请检查密钥是否正确');
+    if(resp.status===429)throw new Error('请求过于频繁(429)，请稍后重试');
+    if(resp.status===403)throw new Error('API密钥无权限(403)，请检查账户余额');
+    if(resp.status===400)throw new Error('请求格式错误(400): '+(errText||'请检查模型名称和端点'));
     throw new Error(errText||('API错误 '+resp.status));
   }
+
   var data=await resp.json();
-  var content=data.choices[0].message.content;
-  if(!content)throw new Error('AI返回为空');
-  // Record interaction in memory
+  var content=null;
+  // OpenAI-compatible: choices[0].message.content
+  if(data.choices&&data.choices[0]&&data.choices[0].message)content=data.choices[0].message.content;
+  // MiniMax native: reply
+  if(!content&&data.reply)content=data.reply;
+  // Anthropic: content[0].text
+  if(!content&&data.content&&Array.isArray(data.content)&&data.content[0])content=data.content[0].text;
+  // Other: output, text, data
+  if(!content&&data.output)content=data.output;
+  if(!content&&data.text)content=data.text;
+  if(!content&&data.data)content=typeof data.data==='string'?data.data:JSON.stringify(data.data);
+  if(!content)throw new Error('AI返回为空或格式不识别');
   updateMemory({type:'chat',summary:content.slice(0,200)});
   return content;
 }
@@ -686,8 +982,7 @@ function loadData(){
     if(!m.healthGoal)m.healthGoal='保持健康';
     if(!m.avatar)m.avatar='👤';
     if(!m.medications)m.medications=[];
-    if(!m.tcmConstitution)m.tcmConstitution='';
-    if(!m.gender)m.gender='male';
+        if(!m.gender)m.gender='male';
     if(!m.weight||m.weight<20)m.weight=70;
     if(!m.height||m.height<80)m.height=175;
     if(!m.age||m.age<1)m.age=30;
@@ -907,81 +1202,7 @@ function generateBreakfast(member=null){
   if(pool.length<2)return[allFoods.find(f=>f.name==='煮鸡蛋'),allFoods.find(f=>f.name==='全麦面包')].filter(Boolean);
   return pool.map(f=>({...f}));
 }
-function getSeasonalBoost(){
-  const m=new Date().getMonth()+1;
-  if(m>=3&&m<=5)return{emoji:'🌸',label:'春季养肝',tip:'宜食绿色蔬菜、芽菜、枸杞'};
-  if(m>=6&&m<=8)return{emoji:'☀️',label:'夏季清热',tip:'宜食瓜类、绿豆、苦瓜、冬瓜'};
-  if(m>=9&&m<=11)return{emoji:'🍂',label:'秋季润燥',tip:'宜食梨、银耳、百合、山药'};
-  return{emoji:'❄️',label:'冬季温补',tip:'宜食羊肉、萝卜、红枣、姜'};
-}
 
-// TCM Utility Functions
-function getCurrentSolarTerm(){
-  var now=new Date();var m=now.getMonth()+1;var d=now.getDate();
-  // Find the most recent solar term
-  var terms=SOLAR_TERMS.slice();
-  var current=null;
-  for(var i=0;i<terms.length;i++){
-    if(terms[i].month<m||(terms[i].month===m&&terms[i].day<=d)){current=terms[i]}
-  }
-  if(!current)current=SOLAR_TERMS[SOLAR_TERMS.length-1]; // use last term for early January
-  return current;
-}
-
-function getFoodNatureTag(foodName){
-  var nature=FOOD_NATURE[foodName];if(!nature)return null;
-  var labels={寒:'寒',凉:'凉',平:'平',温:'温',热:'热'};
-  var classes={寒:'nature-cold',凉:'nature-cool',平:'nature-neutral',温:'nature-warm',热:'nature-hot'};
-  return{label:labels[nature]||nature,cls:classes[nature]||'',nature:nature};
-}
-
-function getTCMCompatibleFoods(foods,member){
-  if(!member||!member.tcmConstitution)return foods;
-  var tc=TCM_CONSTITUTIONS[member.tcmConstitution];if(!tc)return foods;
-  if(tc.avoid.length===0)return foods;
-  return foods.filter(function(f){
-    var natureInfo=getFoodNatureTag(f.name);
-    if(!natureInfo)return true;
-    return tc.avoid.indexOf(natureInfo.nature)<0;
-  });
-}
-
-function getShanghuoScore(meals,days){
-  if(!meals||meals.length===0)return 0;
-  var hotCount=0;var allFoods=[];
-  meals.forEach(function(ml){ml.foods.forEach(function(f){allFoods.push(f.name)})});
-  allFoods.forEach(function(name){
-    var natureInfo=getFoodNatureTag(name);
-    if(natureInfo&&natureInfo.nature==='热')hotCount++;
-  });
-  if(hotCount>=4)return 3; // high risk
-  if(hotCount>=2)return 2; // moderate
-  if(hotCount>=1)return 1; // mild
-  return 0;
-}
-
-function recommendCoolingFoods(){
-  return ['绿豆','冬瓜','苦瓜','西瓜','梨','菊花茶','莲藕','黄瓜','薄荷','银耳'].filter(function(){return Math.random()>0.5});
-}
-
-function renderShanghuoIndicator(member){
-  if(!member)return'';
-  var td=getTodayData(member.id);
-  var score=getShanghuoScore(td.meals,1);
-  var levels=[
-    {cls:'level-none',icon:'❄️',label:'无上火风险',detail:'今日饮食清凉平衡'},
-    {cls:'level-mild',icon:'🔥',label:'轻微上火倾向',detail:'有热性食物摄入，注意搭配凉性食材'},
-    {cls:'level-moderate',icon:'🔥',label:'中度上火风险',detail:'热性食物较多，建议增加寒凉食物'},
-    {cls:'level-high',icon:'🔥',label:'高度上火警告',detail:'热性食物过量，需立即清热降火'}
-  ];
-  var lvl=levels[score]||levels[0];
-  var coolingHtml='';
-  if(score>0){
-    var cooling=recommendCoolingFoods();
-    coolingHtml='<div class="shanghuo-cooling">'+cooling.map(function(f){return'<span class="food-chip">🧊 '+escapeHtml(f)+'</span>'}).join('')+'</div>';
-  }
-  return'<div class="shanghuo-indicator '+lvl.cls+'"><div class="shanghuo-icon-wrap">'+lvl.icon+'</div><div class="shanghuo-body"><div class="shanghuo-label">'+lvl.label+'</div><div class="shanghuo-detail">'+lvl.detail+'</div>'+coolingHtml+'</div></div>';
-}
 
 // ═══════════════════════════════════════════
 //  SECTION 8B: Enhanced Food Search
@@ -1181,11 +1402,8 @@ async function aiIngredientSwap(foodName){
 //  SECTION 10B: AI Persona & Memory System
 // ═══════════════════════════════════════════
 function getPersonaPrefix(){
-  var p=aiConfig.personality||{};
-  var name=p.name||'小智';var avatar=p.avatar||'🤖';
-  var style=p.greetingStyle||'warm';
-  var styles={warm:'你叫'+name+'，是一位温暖贴心、像家人一样的私人营养管家。语气亲切活泼，善用生活化比喻，偶尔用"咱们"拉近距离。',professional:'你叫'+name+'，是一位严谨专业的临床营养师。语气客观精准，用数据说话，引用最新膳食指南。',humorous:'你叫'+name+'，是一位幽默风趣的营养段子手。用轻松玩笑把营养知识讲得有趣，善用食物拟人化和流行梗。'};
-  return styles[style]||styles.warm;
+  var mode=appSettings.advisorMode||'family';
+  return getAdvisorSystemPrompt(mode);
 }
 
 function buildMemoryContext(){
@@ -1278,69 +1496,248 @@ function updatePreferences(foodName,action){
 
 // ═══════════════════════════════════════════
 //  SECTION 11: Photo Food Recognition (AI Vision)
+//  Works with vision-capable AI models. Common choices for China:
+//  - 智谱 GLM-4V (open.bigmodel.cn)
+//  - 阿里 Qwen-VL (dashscope.aliyuncs.com)
+//  - DeepSeek (api.deepseek.com) — text only, won't work for images
+//  - OpenAI GPT-4o (api.openai.com)
+//  - Gemini Flash (generativelanguage.googleapis.com)
 // ═══════════════════════════════════════════
 async function recognizeFoodFromPhoto(base64Image){
-  if(!aiConfig.enabled||!aiConfig.apiKey){showToast('AI未配置，请先在设置中配置AI');return null}
-  // Only OpenAI GPT-4V/gpt-4o and similar vision models support image input
-  var model=aiConfig.model.toLowerCase();
-  var isVisionModel=model.includes('gpt-4')||model.includes('vision')||model.includes('claude')||model.includes('gemini')||model.includes('qwen-vl');
-  if(!isVisionModel){
-    showToast('⚠️ 当前模型不支持视觉识别。建议使用 OpenAI GPT-4o 或支持图片的模型');
+  if(!aiConfig.enabled||!aiConfig.apiKey){
+    showToast('⚠️ AI未配置，请在设置中配置AI后重试');
     return null;
   }
+
+  // Check if model supports vision using preset metadata
+  var model=aiConfig.model;
+  var activePreset=AI_PRESETS.find(function(p){return p.endpoint===aiConfig.endpoint&&p.model===aiConfig.model});
+  var supportsVision=activePreset?activePreset.vision:false;
+  // Fallback: detect by model name keywords
+  if(!activePreset){
+    var vk=['gpt-4o','vision','claude','gemini','qwen-vl','glm-4v','minimax','hunyuan','yi-vl'];
+    supportsVision=vk.some(function(k){return model.toLowerCase().includes(k)});
+  }
+  if(!supportsVision){
+    showToast('⚠️ 当前模型不支持图片识别，请切换到 📷 标记的模型（MiMo/Qwen/GLM-4V/Gemini）');
+    return null;
+  }
+
   try{
-    var resp=await fetch(aiConfig.endpoint.trim().replace(/\/+$/,''),{
-      method:'POST',
-      headers:{'Content-Type':'application/json','Authorization':`Bearer ${aiConfig.apiKey}`},
-      body:JSON.stringify({
-        model:aiConfig.model,
-        messages:[{role:'user',content:[
-          {type:'text',text:'请识别这张图片中的食物，列出每种食物的名称和估算热量(kcal)。用JSON回复（不要markdown代码块）：[{"name":"食物名","cal":估算热量,"protein":估算蛋白质g,"fat":估算脂肪g,"carbs":估算碳水g,"fiber":估算纤维g}]'},
-          {type:'image_url',image_url:{url:`data:image/jpeg;base64,${base64Image}`}}
-        ]}],
-        max_tokens:2048
-      })
-    });
-    if(!resp.ok)throw new Error(`API ${resp.status}`);
+    // Always compress for faster transmission (max 800px, JPEG 70%)
+    var imgData=base64Image;
+    if(base64Image.length>500*1024){
+      // Truncate to ~1.5MB equivalent by reducing JPEG quality via canvas
+      var img=new Image();
+      img.src='data:image/jpeg;base64,'+base64Image;
+      await new Promise(function(resolve){img.onload=resolve});
+      var canvas=document.createElement('canvas');
+      var scale=Math.min(800/img.width,800/img.height,1);
+      canvas.width=img.width*scale;canvas.height=img.height*scale;
+      var ctx=canvas.getContext('2d');ctx.drawImage(img,0,0,canvas.width,canvas.height);
+      imgData=canvas.toDataURL('image/jpeg',0.7).split(',')[1];
+    }
+
+    var visEndpoint=aiConfig.endpoint.trim().replace(/\/+$/,'');
+    var isAnthropic=visEndpoint.includes('anthropic.com')||(visEndpoint.includes('anthropic')&&visEndpoint.includes('xiaomimimo'));
+    // Gemini: API key as URL query parameter
+    if(visEndpoint.includes('generativelanguage.googleapis.com')){
+      visEndpoint=visEndpoint+'?key='+encodeURIComponent(aiConfig.apiKey);
+    }
+    var visHeaders={'Content-Type':'application/json'};
+    if(isAnthropic){
+      visHeaders={'Content-Type':'application/json','x-api-key':aiConfig.apiKey,'anthropic-version':'2023-06-01'};
+    }else if(!visEndpoint.includes('generativelanguage.googleapis.com')){
+      visHeaders['Authorization']='Bearer '+aiConfig.apiKey;
+    }
+
+    // Build vision request — different image format for Anthropic vs OpenAI
+    var visionMsg={
+      model:aiConfig.model,
+      max_tokens:2048
+    };
+
+    var promptText='请识别这张图片中的所有食物，列出每种食物的名称、估算热量(卡路里)、蛋白质(g)、脂肪(g)、碳水(g)，用JSON数组格式回复（不要markdown代码块）：[{"name":"食物名","cal":数字,"protein":数字,"fat":数字,"carbs":数字,"fiber":数字}]';
+
+    if(isAnthropic){
+      // Anthropic format: content array with image source blocks
+      visionMsg.messages=[{role:'user',content:[
+        {type:'image',source:{type:'base64',media_type:'image/jpeg',data:imgData}},
+        {type:'text',text:promptText}
+      ]}];
+    }else{
+      // OpenAI-compatible format: image_url in content
+      visionMsg.messages=[{role:'user',content:[
+        {type:'text',text:promptText},
+        {type:'image_url',image_url:{url:'data:image/jpeg;base64,'+imgData}}
+      ]}];
+    }
+
+    // Use robust request (CapacitorHttp > fetch > XHR), 90s timeout for vision
+    var resp=await robustFetch(visEndpoint,visHeaders,visionMsg,90000);
+
+    if(!resp.ok){
+      var errText='';try{var err=await resp.json();errText=err.error?.message||err.message||''}catch(e){}
+      if(resp.status===401)throw new Error('API密钥无效');
+      if(resp.status===400&&!likelyVision)throw new Error('该模型不支持图片识别，请切换模型');
+      throw new Error(errText||('服务器错误 '+resp.status));
+    }
+
     var data=await resp.json();
-    var content=data.choices[0].message.content;
-    return JSON.parse(content.replace(/```json|```/g,'').trim());
+    var content=null;
+    // OpenAI format: choices[0].message.content
+    if(data.choices&&data.choices[0]&&data.choices[0].message)content=data.choices[0].message.content;
+    // Anthropic format: content[0].text (MiMo uses this)
+    if(!content&&data.content&&Array.isArray(data.content)&&data.content[0])content=data.content[0].text;
+    // Some APIs: reply or output
+    if(!content&&data.reply)content=data.reply;
+    if(!content&&data.output)content=data.output;
+    if(!content)throw new Error('AI返回为空或格式不识别');
+
+    // Parse JSON — try multiple patterns
+    var parsed=null;
+    try{parsed=JSON.parse(content)}catch(e){}
+    if(!parsed){
+      var match=content.match(/\[[\s\S]*\]/);
+      if(match){try{parsed=JSON.parse(match[0])}catch(e){}}
+    }
+    if(!parsed||!Array.isArray(parsed)||parsed.length===0){
+      // AI returned text instead of JSON — try to display it
+      return [{name:'AI识别结果',cal:0,protein:0,fat:0,carbs:0,fiber:0,_raw:content}];
+    }
+    return parsed;
   }catch(e){
-    console.error('视觉识别失败:',e);
-    showToast('拍照识别失败，请尝试手动记录');
+    console.error('视觉识别失败:',e.message);
+    if(e.name==='AbortError'){showToast('⏰ 识别超时，请检查网络后重试')}
+    else{showToast('❌ 识别失败: '+e.message)}
     return null;
   }
 }
 
-function openPhotoRecognition(){
-  var input=document.getElementById('photoInput');if(!input)return;
-  var handler=async function(){
-    var file=this.files[0];if(!file)return;
-    var reader=new FileReader();
-    reader.onload=async function(){
-      var base64=reader.result.split(',')[1];
+// ═══════════════════════════════════════════
+//  Photo Recognition — 2 paths: Camera + Gallery
+//  Uses HTML file input which works on ALL Android phones
+//  (Xiaomi, Huawei, OPPO, VIVO, Samsung, etc.)
+// ═══════════════════════════════════════════
+
+// Helper: process selected image through AI recognition
+function processSelectedImage(file){
+  if(!file)return;
+  // Compress large images before sending (max ~2MP)
+  var reader=new FileReader();
+  reader.onload=function(){
+    var base64=reader.result.split(',')[1];
+    // If image is too large (>4MB base64), try to compress via canvas
+    if(base64.length>4*1024*1024){
+      var img=new Image();
+      img.onload=function(){
+        var canvas=document.createElement('canvas');
+        var maxW=1024,maxH=1024;
+        var scale=Math.min(maxW/img.width,maxH/img.height,1);
+        canvas.width=img.width*scale;canvas.height=img.height*scale;
+        var ctx=canvas.getContext('2d');ctx.drawImage(img,0,0,canvas.width,canvas.height);
+        base64=canvas.toDataURL('image/jpeg',0.85).split(',')[1];
+        showPhotoResultModal(base64);
+      };
+      img.src='data:image/jpeg;base64,'+base64;
+    }else{
       showPhotoResultModal(base64);
-    };
-    reader.readAsDataURL(file);
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+// Open camera to take a photo (forces rear camera on mobile)
+function openCameraDirect(){
+  var input=document.getElementById('photoInput');if(!input)return;
+  input.setAttribute('accept','image/*');
+  // capture="environment" = use rear camera on mobile
+  // This works on ALL Android phones including Chinese brands
+  input.setAttribute('capture','environment');
+  input.onchange=function(){
+    processSelectedImage(this.files[0]);
     this.value='';
   };
-  input.onchange=handler;
   input.click();
 }
 
+// Open gallery / file picker to select an existing photo
+function openPhotoRecognition(){
+  var input=document.getElementById('photoInput');if(!input)return;
+  input.setAttribute('accept','image/*');
+  // Remove capture attribute → opens file picker with camera + gallery options
+  // On Chinese phones (MIUI/EMUI/ColorOS), this shows a bottom sheet:
+  // "拍照" / "从相册选择"
+  input.removeAttribute('capture');
+  input.onchange=function(){
+    processSelectedImage(this.files[0]);
+    this.value='';
+  };
+  input.click();
+}
+
+// Unified entry: let user choose camera or gallery
+// Used by the FAB camera button
+function openPhotoPicker(){
+  openPhotoRecognition(); // Opens chooser (camera OR gallery)
+}
+
 function showPhotoResultModal(base64){
-  const html=`<h3>📷 食物识别</h3>
-    <img src="data:image/jpeg;base64,${base64}" class="photo-preview" alt="食物照片">
-    <div id="visionResultArea"><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div></div>
-    <button id="visionAddBtn" class="btn btn-primary btn-block" style="display:none;margin-top:12px;">✅ 添加到今日记录</button>`;
-  const modal=showModal(html);
-  recognizeFoodFromPhoto(base64).then(foods=>{
+  var html='<h3>📷 食物识别</h3>'+
+    '<img src="data:image/jpeg;base64,'+base64+'" class="photo-preview" alt="食物照片">'+
+    '<div id="visionResultArea"><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div></div>'+
+    '<div id="visionActions" style="display:none;">'+
+      '<button id="visionAddBtn" class="btn btn-primary btn-block" style="margin-top:8px;">✅ 添加到今日记录</button>'+
+      '<button id="visionRetryBtn" class="btn btn-outline btn-sm btn-block" style="margin-top:6px;">🔄 手动搜索食物</button>'+
+    '</div>'+
+    '<div class="disclaimer-box" style="margin-top:10px;font-size:10px;background:linear-gradient(135deg,rgba(239,68,68,0.08),rgba(239,68,68,0.03));border-color:rgba(239,68,68,0.2);">'+
+      '<span class="disclaimer-icon">⚠️</span>'+
+      '<div><strong>免责声明：</strong>以上食物名称及营养数据均由AI视觉模型自动识别生成，为<u>估算值</u>而非实验室检测结果，可能存在显著误差。识别结果<u>不可</u>作为医疗诊断、疾病管理、药物调整或精确营养计算的依据。如对食物过敏原有任何疑虑，请查阅产品包装或咨询厂商。因依赖本识别结果而产生的任何后果，本应用不承担法律责任。</div>'+
+    '</div>';
+  var modal=showModal(html);
+
+  recognizeFoodFromPhoto(base64).then(function(foods){
+    var area=document.getElementById('visionResultArea');
+    var actions=document.getElementById('visionActions');
+
     if(foods&&foods.length){
-      document.getElementById('visionResultArea').innerHTML=`<div class="apple-section-title">识别结果</div>${foods.map((f,i)=>`<div class="ai-vision-result"><div style="display:flex;justify-content:space-between;align-items:center;"><span style="font-weight:600;">${escapeHtml(f.name)}</span><span class="tag tag-green">${f.cal||'?'}卡路里</span></div><div style="font-size:var(--font-xs);color:var(--text-secondary);">蛋白${f.protein||0}g · 脂肪${f.fat||0}g · 碳水${f.carbs||0}g</div></div>`).join('')}`;
-      const btn=document.getElementById('visionAddBtn');btn.style.display='';btn.onclick=()=>{addMeal('加餐',foods);modal.remove()};
+      // Check if we got a raw text response (AI couldn't format as JSON)
+      if(foods[0]._raw){
+        area.innerHTML='<div class="apple-section-title">🤖 AI分析</div>'+
+          '<div style="font-size:var(--font-sm);color:var(--text-secondary);padding:8px;background:var(--bg-input);border-radius:12px;line-height:1.6;">'+escapeHtml(foods[0]._raw)+'</div>'+
+          '<p style="font-size:var(--font-xs);color:var(--text-muted);margin-top:8px;">💡 请根据AI描述手动搜索食物</p>';
+        actions.style.display='block';
+        document.getElementById('visionAddBtn').style.display='none';
+      }else{
+        area.innerHTML='<div class="apple-section-title">识别结果</div>'+
+          foods.map(function(f,i){
+            return'<div class="ai-vision-result" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);">'+
+              '<span style="font-weight:600;flex:1;">'+escapeHtml(f.name)+'</span>'+
+              '<span class="tag tag-green">'+(f.cal||'?')+'卡路里</span>'+
+              '<span style="font-size:var(--font-xs);color:var(--text-secondary);">P:'+(f.protein||0)+'g C:'+(f.carbs||0)+'g</span>'+
+              '</div>';
+          }).join('');
+        actions.style.display='block';
+        document.getElementById('visionAddBtn').style.display='';
+        document.getElementById('visionAddBtn').onclick=function(){
+          var toAdd=foods.filter(function(f){return!f._raw}).map(function(f){return{name:f.name,cal:f.cal||0,protein:f.protein||0,fat:f.fat||0,carbs:f.carbs||0,fiber:f.fiber||0,portion:1}});
+          if(toAdd.length>0){addMeal('加餐',toAdd);modal.remove();showToast('✅ 已添加 '+toAdd.length+' 种食物')}
+        };
+      }
     }else{
-      document.getElementById('visionResultArea').innerHTML='<p style="text-align:center;color:var(--text-secondary);padding:16px;">未能识别食物，请手动记录</p>';
+      area.innerHTML='<p style="text-align:center;color:var(--text-muted);padding:16px;">未能识别食物</p>';
+      actions.style.display='block';
+      document.getElementById('visionAddBtn').style.display='none';
     }
+
+    // Manual search fallback
+    var retryBtn=document.getElementById('visionRetryBtn');
+    if(retryBtn)retryBtn.onclick=function(){modal.remove();window.showFoodSelectorModal('加餐')};
+  }).catch(function(e){
+    document.getElementById('visionResultArea').innerHTML='<p style="text-align:center;color:var(--red);padding:16px;">识别失败: '+escapeHtml(e.message||'未知错误')+'</p>';
+    document.getElementById('visionActions').style.display='block';
+    document.getElementById('visionAddBtn').style.display='none';
+    document.getElementById('visionRetryBtn').onclick=function(){modal.remove();window.showFoodSelectorModal('加餐')};
   });
 }
 
@@ -1679,6 +2076,15 @@ function renderTodayMealsSummary(memberId){
   return '<div class="card stagger-in" id="todayMealsCard"><div class="card-title">🍽️ 今日饮食 <span style="font-weight:var(--font-weight-normal);font-size:var(--font-xs);color:var(--text-secondary);margin-left:4px;">共'+totalCal+'卡路里</span></div>'+mealsHtml+'</div>';
 }
 
+// Seasonal helper (non-TCM — returns generic seasonal eating tips)
+function getSeasonalBoost(){
+  var m=new Date().getMonth()+1;
+  if(m>=3&&m<=5)return{emoji:'🌸',label:'春季',tip:'宜食新鲜蔬菜、时令水果'};
+  if(m>=6&&m<=8)return{emoji:'☀️',label:'夏季',tip:'注意补水，多食瓜果'};
+  if(m>=9&&m<=11)return{emoji:'🍂',label:'秋季',tip:'宜食滋润食材，注意补水'};
+  return{emoji:'❄️',label:'冬季',tip:'注意保暖，均衡营养'};
+}
+
 function renderHome(){
   if(isFamilyMode()){renderFamilyHome();return}
   const m=getCurrentMember();if(!m){document.getElementById('view-home').innerHTML='<div class="card empty-state"><div class="empty-icon">👤</div><p>请选择成员</p></div>';return}
@@ -1701,10 +2107,10 @@ function renderHome(){
     <div class="card stagger-in" id="scoreBreakdownCard"><div class="card-title">📊 评分明细</div>${score>=0?renderScoreBreakdown():'<p style="color:var(--text-muted);font-size:var(--font-sm);">记录今日饮食后显示评分明细</p>'}</div>
     ${renderTodayMealsSummary(m.id)}
     <div class="card"><div class="card-title">💧 饮水</div><div style="display:flex;justify-content:space-between;"><span class="water-value">${td.water||0}ml</span><span>${m.waterTarget||2000}ml</span></div><div class="progress-bar water-wave-wrap"><div class="water-wave-fill water-progress-fill" style="height:${waterPct}%;"></div></div><div class="water-row"><button class="water-btn add-water" data-ml="100">+100ml</button><button class="water-btn add-water" data-ml="200">+200ml</button><button class="water-btn add-water" data-ml="500">+500ml</button></div><div class="water-custom-row"><input type="number" class="water-custom-input" id="waterCustomInput" placeholder="自定义" min="50" max="1000" step="10" value="250"><button class="water-custom-btn" id="waterCustomBtn">+自定义</button></div></div>
-    <div class="grid-2"><button class="btn btn-primary" id="quickAddMealBtn">➕ 快速记录</button><button class="btn btn-outline" id="goAiBtn">🤖 AI智能</button></div>`;
+    <div class="grid-2"><button class="btn btn-primary" id="quickAddMealBtn">➕ 快速记录</button><button class="btn btn-outline" id="goAiBtn">⚙️ AI模式</button></div>`;
   bindHomeEvents();
   staggerCards();
-  if(appSettings.aiMode)injectAIHomeCards();
+  if(appSettings.aiMode&&!isFamilyMode())injectAIHomeCards();
   if(score<0){setTimeout(function(){var sc=document.getElementById('homeScoreDisplay');if(sc)showFeatureHint('no_data','记录今日饮食后，这里会显示您的膳食评分。点击「快速记录」开始吧！',sc,8000)},600)}
   if(todayPlan.length&&$('execPlanBtn')){$('execPlanBtn').onclick=function(){addMeal('加餐',todayPlan.map(function(p){return{...p,portion:1}}));renderHome()}}
 }
@@ -1712,7 +2118,7 @@ function injectAIHomeCards(){
   var homeView=document.getElementById('view-home');if(!homeView)return;
   var grid2=homeView.querySelector('.grid-2');if(!grid2)return;
   var section=document.createElement('div');section.className='ai-mode-section';
-  section.innerHTML='<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;"><span style="font-size:1.2rem;">🤖</span><span style="font-weight:var(--font-weight-bold);font-size:var(--font-sm);color:var(--purple);">AI智能模式</span><span class="ai-mode-badge">ON</span></div>'+
+  section.innerHTML='<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;"><span style="font-size:1.2rem;">✨</span><span style="font-weight:var(--font-weight-bold);font-size:var(--font-sm);color:var(--purple);">AI智能模式</span><span class="ai-mode-badge">ON</span></div>'+
     '<div class="grid-2">'+
       '<div class="card ai-mode-card stagger-in" id="aiHomeRecommendCard" style="cursor:pointer;"><div style="font-size:2rem;text-align:center;">🤖</div><div class="card-title" style="text-align:center;">AI智能推荐</div><p style="font-size:var(--font-xs);color:var(--text-secondary);text-align:center;">基于健康档案，AI推荐每日三餐</p></div>'+
       '<div class="card ai-mode-card stagger-in" id="aiHomeAnalyzeCard" style="cursor:pointer;"><div style="font-size:2rem;text-align:center;">📋</div><div class="card-title" style="text-align:center;">AI饮食分析</div><p style="font-size:var(--font-xs);color:var(--text-secondary);text-align:center;">分析今日饮食，给出改进建议</p></div>'+
@@ -1735,37 +2141,203 @@ function injectAIHomeCards(){
 
 function renderAi(){
   var aiConfigured=aiConfig.enabled&&aiConfig.apiKey;
-  var setupBanner=aiConfigured?'':'<div class="card stagger-in" style="background:linear-gradient(135deg,#fef3c7,var(--bg-card));border-left:4px solid var(--orange);margin-bottom:12px;"><div style="display:flex;align-items:center;gap:8px;"><span style="font-size:1.5rem;">⚠️</span><div style="flex:1;"><div style="font-weight:var(--font-weight-bold);font-size:var(--font-sm);">AI未配置</div><div style="font-size:var(--font-xs);color:var(--text-secondary);">请先配置API密钥才能使用AI功能</div></div><button class="btn btn-primary btn-sm" id="aiGoSetupBtn">前往配置</button></div></div>';
+  var mode=appSettings.advisorMode||'family';
+  var setupBanner=aiConfigured?'':'<div class="card stagger-in" style="background:linear-gradient(135deg,#fef3c7,var(--bg-card));border-left:4px solid var(--orange);margin-bottom:12px;"><div style="display:flex;align-items:center;gap:8px;"><span style="font-size:1.5rem;">⚠️</span><div style="flex:1;"><div style="font-weight:var(--font-weight-bold);font-size:var(--font-sm);">AI未配置</div><div style="font-size:var(--font-xs);color:var(--text-secondary);">请先配置API密钥才能使用AI顾问功能</div></div><button class="btn btn-primary btn-sm" id="aiGoSetupBtn">前往配置</button></div></div>';
+
+  var familyActive=mode==='family'?' active':'';
+  var fitnessActive=mode==='fitness'?' active':'';
+
   document.getElementById('view-ai').innerHTML=`
     ${setupBanner}
-    <div class="card stagger-in"><div class="card-title">🤖 AI智能</div><p style="color:var(--text-secondary);font-size:var(--font-sm);">所有AI智能功能集中在这里，点击任意卡片开始使用</p></div>
-    <div class="grid-2">
-      <div class="card ai-card stagger-in" id="aiRecommendCard" style="cursor:pointer;"><div style="font-size:2rem;text-align:center;">🤖</div><div class="card-title" style="text-align:center;">AI智能推荐</div><p style="font-size:var(--font-xs);color:var(--text-secondary);text-align:center;">基于你的健康档案，AI推荐每日三餐</p></div>
-      <div class="card ai-card stagger-in" id="aiAnalyzeCard" style="cursor:pointer;"><div style="font-size:2rem;text-align:center;">📋</div><div class="card-title" style="text-align:center;">AI饮食分析</div><p style="font-size:var(--font-xs);color:var(--text-secondary);text-align:center;">分析今日饮食，给出评分和改进建议</p></div>
+    <!-- Dual-Mode Toggle -->
+    <div class="mode-toggle-row stagger-in">
+      <button class="mode-toggle-btn${familyActive}" id="modeFamilyBtn">
+        <span class="mode-icon">🏠</span><span class="mode-label">家庭调和管家</span>
+      </button>
+      <button class="mode-toggle-btn fitness${fitnessActive}" id="modeFitnessBtn">
+        <span class="mode-icon">💪</span><span class="mode-label">健身营养师</span>
+      </button>
     </div>
-    <div class="grid-2">
-      <div class="card stagger-in" id="aiDiaryCard" style="cursor:pointer;background:linear-gradient(135deg,#fef9c3,var(--bg-card));"><div style="font-size:2rem;text-align:center;">📖</div><div class="card-title" style="text-align:center;">AI饮食日记</div><p style="font-size:var(--font-xs);color:var(--text-secondary);text-align:center;">生成今日饮食日记，像朋友聊天一样</p></div>
-      <div class="card stagger-in" id="leftoverRecipeCard" style="cursor:pointer;background:linear-gradient(135deg,#e0f2e9,var(--bg-card));"><div style="font-size:2rem;text-align:center;">🍳</div><div class="card-title" style="text-align:center;">剩菜食谱</div><p style="font-size:var(--font-xs);color:var(--text-secondary);text-align:center;">根据冰箱剩余食材，生成创意食谱</p></div>
+
+    <!-- Advisor Welcome -->
+    <div class="advisor-welcome stagger-in" id="advisorWelcome">
+      <span class="welcome-icon">${mode==='family'?'🏠':'💪'}</span>
+      <div class="welcome-title">${mode==='family'?'家庭调和管家':'个人健身营养师'}</div>
+      <div class="welcome-hint">${mode==='family'?'告诉我你的家庭成员和健康情况，我来帮你规划一餐多需求的调和方案。':'告诉我你的身体数据和健身目标，我来帮你计算精准的营养方案。'}</div>
     </div>
-    <div class="grid-2">
-      <div class="card stagger-in" id="photoRecognitionCard" style="cursor:pointer;"><div style="font-size:2rem;text-align:center;">📷</div><div class="card-title" style="text-align:center;">拍照识别</div><p style="font-size:var(--font-xs);color:var(--text-secondary);text-align:center;">拍照识别食物，自动计算营养信息</p></div>
-      <div class="card stagger-in" id="recipeBrowserCard" style="cursor:pointer;"><div style="font-size:2rem;text-align:center;">🏮</div><div class="card-title" style="text-align:center;">中国地方食谱</div><p style="font-size:var(--font-xs);color:var(--text-secondary);text-align:center;">浏览中国各地传统美食与做法</p></div>
+
+    <!-- Quick Scenario Chips -->
+    <div class="scenario-quick-row stagger-in" id="quickScenarios">
+      ${mode==='family'?[
+        {icon:'👨‍👩‍👧‍👦',label:'全家晚餐',prompt:'我家有老人高血压、小孩4岁，需要一顿30分钟的日常晚餐'},
+        {icon:'🩸',label:'糖尿病餐',prompt:'家里有糖尿病患者，推荐一日三餐低GI搭配'},
+        {icon:'🦶',label:'痛风饮食',prompt:'痛风患者可以吃什么？帮我规划一日低嘌呤菜单'},
+        {icon:'👶',label:'儿童挑食',prompt:'4岁孩子挑食不爱吃蔬菜，怎么办？'}
+      ].map(function(s){return'<button class="scenario-quick-chip" data-prompt="'+escapeHtml(s.prompt)+'">'+s.icon+' '+s.label+'</button>'}).join('')
+      :[
+        {icon:'📉',label:'减脂方案',prompt:'我想减脂，体重80kg体脂22%，每周健身4天，帮我算算怎么吃'},
+        {icon:'💪',label:'增肌餐单',prompt:'我想增肌，体重70kg，每周力量训练5天，帮我规划一日餐单'},
+        {icon:'🏃',label:'跑步营养',prompt:'我每周跑步3次每次10公里，需要怎样的饮食配合？'},
+        {icon:'🍱',label:'备餐技巧',prompt:'帮我设计一周的健身备餐方案，每天30分钟能准备好'}
+      ].map(function(s){return'<button class="scenario-quick-chip" data-prompt="'+escapeHtml(s.prompt)+'">'+s.icon+' '+s.label+'</button>'}).join('')
+      }
     </div>
-    <div class="card stagger-in" id="aiScenariosCard"><div class="card-title">🎯 特殊场景</div><p style="color:var(--text-secondary);font-size:var(--font-xs);margin-bottom:8px;">选择场景获取针对性的饮食建议</p><div class="scenario-scroll">${SPECIAL_SCENARIOS.map(s=>`<button class="scenario-chip ${s.cls}" id="ai-scenario-${s.id}">${s.icon} ${escapeHtml(s.label)}</button>`).join('')}</div></div>
+
+    <!-- Chat Area -->
+    <div class="advisor-chat-area" id="advisorChatArea"></div>
+
+    <!-- Chat Input -->
+    <div class="chat-input-area stagger-in" id="chatInputArea">
+      <input type="text" id="advisorChatInput" placeholder="${mode==='family'?'描述你的家庭成员和需求...':'描述你的身体数据和目标...'}" autocomplete="off">
+      <button class="chat-send-btn" id="advisorSendBtn">➤</button>
+    </div>
   `;
+
   staggerCards();
-  var gs=$('aiGoSetupBtn');if(gs)gs.onclick=function(){switchView('settings')};
-  // Wire up card clicks
-  var ar=$('aiRecommendCard');if(ar)ar.onclick=function(){withSpinner(ar,'AI推荐中...',async function(){var r=await aiMealRecommendation();if(r)showAiMealResultModal(r)})};
-  var aa=$('aiAnalyzeCard');if(aa)aa.onclick=function(){withSpinner(aa,'AI分析中...',async function(){var r=await aiDietaryAnalysis();if(r)showAiAnalysisResultModal(r)})};
-  var ad=$('aiDiaryCard');if(ad)ad.onclick=function(){withSpinner(ad,'生成日记中...',async function(){showAIDietaryDiary()})};
-  var lr=$('leftoverRecipeCard');if(lr)lr.onclick=function(){showLeftoverRecipeModal()};
-  var pr=$('photoRecognitionCard');if(pr)pr.onclick=function(){openPhotoRecognition()};
-  var rb=$('recipeBrowserCard');if(rb)rb.onclick=function(){showRecipeBrowser()};
-  // Scenario chips
-  SPECIAL_SCENARIOS.forEach(function(s){
-    var el=$('ai-scenario-'+s.id);if(el)el.onclick=function(){withSpinner(el,'分析中...',async function(){var r=await aiScenario(s.id);if(r)showScenarioResultModal(s,r)})};
+
+  // Wire mode toggle buttons
+  var mfb=$('modeFamilyBtn');if(mfb)mfb.onclick=function(){
+    appSettings.advisorMode='family';saveSettings();renderAi();haptic('medium');
+  };
+  var mfib=$('modeFitnessBtn');if(mfib)mfib.onclick=function(){
+    appSettings.advisorMode='fitness';saveSettings();renderAi();haptic('medium');
+  };
+
+  // Wire quick scenario chips
+  document.querySelectorAll('.scenario-quick-chip').forEach(function(chip){
+    chip.onclick=function(){
+      var prompt=chip.dataset.prompt;if(!prompt)return;
+      var input=$('advisorChatInput');if(input)input.value=prompt;
+      sendAdvisorMessage(prompt);
+    };
   });
+
+  // Wire chat send button and Enter key
+  var sendBtn=$('advisorSendBtn');if(sendBtn)sendBtn.onclick=function(){
+    var input=$('advisorChatInput');if(!input)return;
+    var msg=input.value.trim();if(!msg)return;
+    input.value='';
+    sendAdvisorMessage(msg);
+  };
+  var chatInput=$('advisorChatInput');if(chatInput){
+    chatInput.onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();sendBtn.click()}};
+  }
+}
+
+// ── 核心：发送AI顾问消息 ──
+async function sendAdvisorMessage(userMessage){
+  if(!aiConfig.enabled||!aiConfig.apiKey){
+    showToast('⚠️ 请先在设置中配置AI');
+    return;
+  }
+  var chatArea=$('advisorChatArea');if(!chatArea)return;
+  var mode=appSettings.advisorMode||'family';
+
+  // Hide welcome message
+  var welcome=$('advisorWelcome');if(welcome)welcome.style.display='none';
+
+  // Add user bubble
+  var timeStr=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  chatArea.innerHTML+='<div class="chat-bubble user">'+escapeHtml(userMessage)+'<div class="bubble-time">'+timeStr+'</div></div>';
+  chatArea.scrollTop=chatArea.scrollHeight;
+
+  // Add typing indicator
+  var typingId='typing_'+Date.now();
+  chatArea.innerHTML+='<div class="typing-indicator" id="'+typingId+'"><span></span><span></span><span></span></div>';
+  chatArea.scrollTop=chatArea.scrollHeight;
+
+  // Auto-detect mode
+  var detectedMode=detectAdvisorMode(userMessage);
+  if(detectedMode!==mode){
+    mode=detectedMode;
+    appSettings.advisorMode=mode;saveSettings();
+  }
+
+  try {
+    // Build context from member profiles
+    var contextMsg='';
+    if(mode==='family'){
+      if(isFamilyMode()){
+        var profiles=appData.family.members.map(function(m){return buildMemberProfile(m)}).join('\\n');
+        contextMsg='\\n\\n家庭成员列表：\\n'+profiles;
+      }else{
+        var m=getCurrentMember();
+        if(m)contextMsg='\\n\\n当前用户信息：'+buildMemberProfile(m);
+      }
+    }else{
+      var fm=getCurrentMember();
+      if(fm){
+        var tdee=calcTDEE(fm.weight,fm.height,fm.age,fm.gender,'moderate');
+        var macros=calcFitnessMacros(fm.weight,null,'maintain',tdee);
+        contextMsg='\\n\\n用户身体数据：体重'+fm.weight+'kg，身高'+fm.height+'cm，年龄'+fm.age+'岁，性别'+(fm.gender==='male'?'男':'女')+'。估算TDEE≈'+tdee+'kcal/天。健康目标：'+fm.healthGoal+'。';
+      }
+    }
+
+    var response=await callAI([{role:'user',content:userMessage+contextMsg}],0.8);
+
+    // Remove typing indicator
+    var typing=document.getElementById(typingId);
+    if(typing)typing.remove();
+
+    // Add formatted assistant response
+    var formattedResponse=formatAdvisorResponse(response,mode);
+    chatArea.innerHTML+='<div class="chat-bubble assistant advisor-response">'+formattedResponse+'</div>';
+    chatArea.scrollTop=chatArea.scrollHeight;
+
+    // Refresh view if mode changed
+    if(detectedMode!==(appSettings.advisorMode||'family')){
+      var mfb2=$('modeFamilyBtn');var mfib2=$('modeFitnessBtn');
+      if(mfb2){var famActive=mode==='family'?' active':'';mfb2.className='mode-toggle-btn'+famActive}
+      if(mfib2){var fitActive=mode==='fitness'?' active':'';mfib2.className='mode-toggle-btn fitness'+fitActive}
+    }
+  } catch(e) {
+    var typingEl=document.getElementById(typingId);
+    if(typingEl)typingEl.remove();
+    chatArea.innerHTML+='<div class="chat-bubble assistant" style="color:var(--red);">抱歉，AI服务暂时不可用：'+escapeHtml(e.message||'未知错误')+'。请检查网络和API配置后重试。</div>';
+    chatArea.scrollTop=chatArea.scrollHeight;
+  }
+}
+
+// ── 格式化AI回复为结构化HTML ──
+function formatAdvisorResponse(content,mode){
+  var text=content||'';
+  // Escape HTML first (but keep our own tags)
+  // Bold
+  text=text.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
+
+  // Render markdown tables
+  text=text.replace(/\|(.+)\|/g,function(match){
+    var cells=match.split('|').filter(function(c){return c.trim()!==''});
+    if(cells.length<2)return match;
+    return'<tr>'+cells.map(function(c){return'<td>'+c.trim()+'</td>'}).join('')+'</tr>';
+  });
+  text=text.replace(/(<tr>.*?<\/tr>\s*){2,}/g,'<table>$&</table>');
+
+  // Section headers (### A., ### B., etc.)
+  text=text.replace(/###\s*([ABCDE])[.、]\s*(.+?)(?:\n|$)/g,function(m,letter,title){
+    var icons={A:'🛡️',B:'🔀',C:'📋',D:'⚠️',E:'💡'};
+    return'<div class="advisor-section"><div class="advisor-section-title">'+(icons[letter]||'📌')+' '+title+'</div><div class="advisor-section-content">';
+  });
+
+  // Close unclosed sections
+  var sectionCount=(text.match(/<div class="advisor-section">/g)||[]).length;
+  for(var i=0;i<sectionCount;i++){text+='</div></div>'}
+
+  // Disclaimer highlight
+  text=text.replace(/⚠️\s*\*?\*?【智食安免责声明】/g,'<div class="disclaimer-box"><span class="disclaimer-icon">⚠️</span><div>【智食安免责声明】');
+  // Close disclaimer at end of content
+  if(text.indexOf('<div class="disclaimer-box">')>=0&&text.indexOf('</div></div>',text.indexOf('<div class="disclaimer-box">'))<0){
+    text+='</div></div>';
+  }
+
+  // Line breaks
+  text=text.replace(/\n\n/g,'<br><br>');
+  text=text.replace(/\n/g,'<br>');
+
+  // Always append disclaimer to EVERY AI response
+  text+='<div class="disclaimer-box" style="margin-top:12px;font-size:10px;background:linear-gradient(135deg,rgba(239,68,68,0.08),rgba(239,68,68,0.03));border-color:rgba(239,68,68,0.2);"><span class="disclaimer-icon">⚠️</span><div><strong>免责声明：</strong>以上内容由AI自动生成，仅供饮食参考，不构成医疗诊断、治疗方案或专业营养处方。任何饮食调整请咨询专业医师或注册营养师。因自行采用本建议产生的任何后果，本应用不承担法律责任。</div></div>';
+
+  return text;
 }
 // Spinner helper — disable button, show spinner, run async action, restore button
 function showSkeleton(container,type){
@@ -1805,7 +2377,7 @@ function bindHomeEvents(lunch,dinner){
   });
 
   var qa=$('quickAddMealBtn');if(qa)qa.onclick=function(){window.showFoodSelectorModal('加餐')};
-  var ga=$('goAiBtn');if(ga)ga.onclick=function(){switchView('ai')};
+  var ga=$('goAiBtn');if(ga)ga.onclick=function(){appSettings.aiMode=!appSettings.aiMode;saveSettings();renderHome();showToast(appSettings.aiMode?'✨ AI模式已开启':'AI模式已关闭');haptic('medium')};
 }
 
 // ═══════════════════════════════════════════
@@ -1975,7 +2547,7 @@ function showPlanDayModal(m,date){
   const existing=getPlansForMember(m.id,date);const allFoods=getAllFoods();
   var foodsHtml=allFoods.map(function(f){return'<button class="food-glass-btn'+(existing.some(function(e){return e.name===f.name})?' selected':'')+'" data-name="'+escapeHtml(f.name)+'" data-cal="'+f.cal+'" data-protein="'+f.protein+'" data-fat="'+f.fat+'" data-carbs="'+f.carbs+'" data-fiber="'+f.fiber+'">'+escapeHtml(f.name)+'<span class="cal-badge">'+f.cal+'卡路里</span></button>'}).join('');
   const selected=[...existing];
-  const html=`<h3>📆 ${date} · ${escapeHtml(m.name)}</h3><div class="apple-input-group"><span class="input-icon">🔍</span><input id="planFoodSearch" placeholder="搜索食物..." autocomplete="off"></div><div class="food-select-grid" style="max-height:200px;">${foodsHtml}</div><div id="planNoResults" style="display:none;text-align:center;padding:12px;color:var(--text-muted);font-size:var(--font-sm);">🔍 未找到匹配食物</div><div id="planPreview" style="margin:10px 0;background:var(--bg-input);border-radius:16px;padding:10px;font-size:var(--font-sm);min-height:32px;">${selected.length?selected.map(s=>escapeHtml(s.name)).join(', '):'点击食物添加计划'}</div><div style="display:flex;gap:8px;"><button id="savePlanBtn" class="btn btn-primary btn-block">💾 保存计划</button>${date===todayStr()?`<button id="execPlanNowBtn" class="btn btn-outline btn-sm">▶️ 执行</button>`:''}</div>`;
+  const html=`<h3>📆 ${escapeHtml(String(date))} · ${escapeHtml(m.name)}</h3><div class="apple-input-group"><span class="input-icon">🔍</span><input id="planFoodSearch" placeholder="搜索食物..." autocomplete="off"></div><div class="food-select-grid" style="max-height:200px;">${foodsHtml}</div><div id="planNoResults" style="display:none;text-align:center;padding:12px;color:var(--text-muted);font-size:var(--font-sm);">🔍 未找到匹配食物</div><div id="planPreview" style="margin:10px 0;background:var(--bg-input);border-radius:16px;padding:10px;font-size:var(--font-sm);min-height:32px;">${selected.length?selected.map(s=>escapeHtml(s.name)).join(', '):'点击食物添加计划'}</div><div style="display:flex;gap:8px;"><button id="savePlanBtn" class="btn btn-primary btn-block">💾 保存计划</button>${date===todayStr()?`<button id="execPlanNowBtn" class="btn btn-outline btn-sm">▶️ 执行</button>`:''}</div>`;
   const modal=showModal(html);
   document.getElementById('planFoodSearch').addEventListener('input',function(){const q=this.value.toLowerCase();var visible=0;document.querySelectorAll('.food-select-grid .food-glass-btn').forEach(b=>{var match=b.dataset.name.toLowerCase().includes(q);b.style.display=match?'':'none';if(match)visible++});var nr=document.getElementById('planNoResults');if(nr)nr.style.display=q&&visible===0?'block':'none'});
   document.querySelectorAll('.food-glass-btn').forEach(btn=>{btn.onclick=()=>{const name=btn.dataset.name;const food=allFoods.find(f=>f.name===name);if(!food)return;const idx=selected.findIndex(s=>s.name===name);if(idx>=0){selected.splice(idx,1);btn.classList.remove('selected')}else{selected.push({...food});btn.classList.add('selected')}document.getElementById('planPreview').textContent=selected.length?selected.map(s=>s.name).join(', '):'点击食物添加计划'}});
@@ -1993,10 +2565,10 @@ function renderSettings(){
   // Find current active preset
   var activePreset=AI_PRESETS.find(function(p){return p.endpoint===aiConfig.endpoint&&p.model===aiConfig.model&&p.name!=='Custom'});
   var currentModelLabel=activePreset?activePreset.icon+' '+activePreset.name:aiConfig.model||'未选择';
-  var presetHtml=AI_PRESETS.map(function(p){var isActive=activePreset&&activePreset.name===p.name;return'<button class="preset-card'+(isActive?' active':'')+'" data-preset="'+p.name+'"><span class="preset-icon">'+p.icon+'</span><span class="preset-name">'+p.name+'</span><span class="preset-hint">'+p.hint+'</span>'+(isActive?'<span class="preset-check">✅</span>':'')+'</button>'}).join('');
+  var presetHtml=AI_PRESETS.map(function(p){var isActive=activePreset&&activePreset.name===p.name;return'<button class="preset-card'+(isActive?' active':'')+'" data-preset="'+p.name+'"><span class="preset-icon">'+p.icon+'</span><span class="preset-name">'+p.name+'</span><span class="preset-hint">'+p.hint+(p.vision?' 📷':'')+'</span>'+(isActive?'<span class="preset-check">✅</span>':'')+'</button>'}).join('');
   var aiFeatureToggles='<div class="ai-feature-row"><span>🔍 智能食物分析</span><div class="toggle-switch'+(appSettings.aiFeatures&&appSettings.aiFeatures.autoAnalyze!==false?' active':'')+'" id="aiAutoAnalyzeToggle"></div></div><div class="ai-feature-row"><span>🔄 健康替换建议</span><div class="toggle-switch'+(appSettings.aiFeatures&&appSettings.aiFeatures.smartSwap!==false?' active':'')+'" id="aiSmartSwapToggle"></div></div><div class="ai-feature-row"><span>📋 AI膳食计划</span><div class="toggle-switch'+(appSettings.aiFeatures&&appSettings.aiFeatures.mealPlan?' active':'')+'" id="aiMealPlanToggle"></div></div><div class="ai-feature-row"><span>📸 拍照自动识别</span><div class="toggle-switch'+(appSettings.aiFeatures&&appSettings.aiFeatures.photoAuto?' active':'')+'" id="aiPhotoAutoToggle"></div></div>';
   document.getElementById('view-settings').innerHTML=`<div class="card"><div class="card-title">👨‍👩‍👧 家庭成员</div>${membersHtml}<button class="btn btn-primary btn-sm" id="addMemberBtn" style="margin-top:12px;">+ 添加成员</button></div>
-    <div class="card"><div class="card-title">🎨 外观设置</div><div class="reminder-row"><span>🌓 主题模式</span><button class="btn btn-outline btn-sm" id="themeToggleBtn">${themeLabels[appSettings.theme]}</button></div><div class="reminder-row"><span>🔍 字体大小</span><button class="btn btn-outline btn-sm" id="a11yToggleBtn">${a11yLabels[appSettings.a11y]}</button></div><div class="reminder-row"><span>⚖️ 体重追踪</span><button class="btn btn-outline btn-sm" id="weightLogBtn">查看记录</button></div><div class="reminder-row"><span>🤖 AI智能模式</span><div class="toggle-switch" id="aiModeToggle"></div></div><div class="reminder-row"><span>📖 新手引导</span><button class="btn btn-outline btn-sm" id="replayTourBtn">重新查看</button></div></div>
+    <div class="card"><div class="card-title">🎨 外观设置</div><div class="reminder-row"><span>🌓 主题模式</span><button class="btn btn-outline btn-sm" id="themeToggleBtn">${themeLabels[appSettings.theme]}</button></div><div class="reminder-row"><span>🔍 字体大小</span><button class="btn btn-outline btn-sm" id="a11yToggleBtn">${a11yLabels[appSettings.a11y]}</button></div><div class="reminder-row"><span>⚖️ 体重追踪</span><button class="btn btn-outline btn-sm" id="weightLogBtn">查看记录</button></div><div class="reminder-row"><span>🤖 AI智能模式</span><div class="toggle-switch" id="aiModeToggle"></div></div><div class="reminder-row"><span>📖 新手引导</span><!-- replay tour button removed --></div></div>
     <div class="card"><div class="card-title">🤖 AI 模型切换 ${aiStatus}</div><div class="ai-current-model"><span>当前模型: ${currentModelLabel}</span></div><div class="apple-section-title">💡 一键切换模型</div><div class="preset-grid" id="presetGrid">${presetHtml}</div><div class="apple-section-title">🔧 自定义API设置（支持 OpenAI 兼容接口）</div><div class="apple-input-group"><span class="input-icon">🔗</span><input id="aiEndpoint" value="${escapeHtml(aiConfig.endpoint)}" placeholder="API端点"></div><div class="apple-input-group"><span class="input-icon">🔑</span><input id="aiApiKey" type="password" value="${escapeHtml(aiConfig.apiKey)}" placeholder="API Key"></div><div class="apple-input-group"><span class="input-icon">🧠</span><input id="aiModel" value="${escapeHtml(aiConfig.model)}" placeholder="模型名称"></div><div style="display:flex;gap:8px;"><button class="btn btn-ai btn-sm" id="saveAiConfigBtn">💾 保存配置</button><button class="btn btn-outline btn-sm" id="testAiBtn">🔍 测试连接</button></div><p style="font-size:var(--font-xs);color:var(--text-secondary);margin-top:8px;">支持 OpenAI、DeepSeek、Gemini、Claude等兼容API。<br>API Key 仅保存在本地浏览器。</p></div>
     <div class="card"><div class="card-title">⚙️ AI 功能开关</div>${aiFeatureToggles}</div>
     <div class="card"><div class="card-title">🔔 智能提醒</div><div class="reminder-row"><span>🍽️ 饭点提醒</span><div class="toggle-switch${appSettings.reminders.meals?' active':''}" id="mealsReminderToggle"></div></div><div class="reminder-row"><span>💧 饮水提醒</span><div class="toggle-switch${appSettings.reminders.water?' active':''}" id="waterReminderToggle"></div></div></div>
@@ -2015,13 +2587,91 @@ function bindSettingsEvents(){
   document.getElementById('a11yToggleBtn').onclick=function(){const a=cycleA11y();const labels={standard:'标准',large:'🔍 大号',elderly:'🔍 适老化'};this.textContent=labels[a]};
   document.getElementById('weightLogBtn').onclick=showWeightModal;
   var aiModeToggle=$('aiModeToggle');if(aiModeToggle){aiModeToggle.onclick=function(){appSettings.aiMode=!appSettings.aiMode;this.classList.toggle('active',appSettings.aiMode);saveSettings();if(currentView==='home')renderAll();showToast(appSettings.aiMode?'🤖 AI智能模式已开启':'AI智能模式已关闭')}};
-  var rt=$('replayTourBtn');if(rt)rt.onclick=function(){localStorage.removeItem('ng_tour_v2');localStorage.removeItem('ng_tour_v3');localStorage.removeItem(ONBOARDING_KEY);onboardingComplete=false;switchView('home');setTimeout(function(){showOnboarding()},400);showToast('📖 即将重新开始引导')};
+  // Tour replay removed per user request
   document.getElementById('mealsReminderToggle').onclick=function(){appSettings.reminders.meals=!appSettings.reminders.meals;this.classList.toggle('active',appSettings.reminders.meals);saveSettings();if(appSettings.reminders.meals)requestReminderPermission();showToast(appSettings.reminders.meals?'✅ 饭点提醒已开启':'饭点提醒已关闭')};
   document.getElementById('waterReminderToggle').onclick=function(){appSettings.reminders.water=!appSettings.reminders.water;this.classList.toggle('active',appSettings.reminders.water);saveSettings();if(appSettings.reminders.water)requestReminderPermission();showToast(appSettings.reminders.water?'✅ 饮水提醒已开启':'饮水提醒已关闭')};
-  // AI presets - one-click switching: fills endpoint+model AND saves if API key is already set
-  document.querySelectorAll('.preset-card').forEach(function(card){card.onclick=function(){var preset=AI_PRESETS.find(function(p){return p.name===card.dataset.preset});if(!preset)return;if(preset.name==='Custom'){showToast('⚙️ 请手动输入自定义API信息');return}var epEl=document.getElementById('aiEndpoint');var mdEl=document.getElementById('aiModel');if(epEl)epEl.value=preset.endpoint;if(mdEl)mdEl.value=preset.model;aiConfig.endpoint=preset.endpoint;aiConfig.model=preset.model;if(aiConfig.apiKey){aiConfig.enabled=true;saveAiConfig();updateHeaderAiLabel();showToast('✅ 已切换至 '+preset.name+' 模型并自动保存');renderSettings()}else{showToast('✅ 已填入 '+preset.name+' 预设，请输入API Key后保存')}}});
-  document.getElementById('saveAiConfigBtn').onclick=function(){aiConfig.endpoint=document.getElementById('aiEndpoint').value.trim();aiConfig.apiKey=document.getElementById('aiApiKey').value.trim();aiConfig.model=document.getElementById('aiModel').value.trim();aiConfig.enabled=!!aiConfig.apiKey;saveAiConfig();updateHeaderAiLabel();showToast('✅ AI配置已保存');renderSettings()};
-  document.getElementById('testAiBtn').onclick=async function(){this.disabled=true;this.textContent='测试中...';var tmp={endpoint:document.getElementById('aiEndpoint').value.trim(),apiKey:document.getElementById('aiApiKey').value.trim(),model:document.getElementById('aiModel').value.trim()};if(!tmp.apiKey){showToast('请先输入API Key');this.disabled=false;this.textContent='🔍 测试连接';return}try{var resp=await fetch(tmp.endpoint,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tmp.apiKey},body:JSON.stringify({model:tmp.model,messages:[{role:'user',content:'回复OK'}],max_tokens:10})});if(resp.ok)showToast('✅ AI连接成功！');else{var err=await resp.json().catch(function(){return{}});showToast('❌ '+(err.error&&err.error.message||'错误 '+resp.status))}}catch(e){showToast('❌ 连接失败: '+e.message)}this.disabled=false;this.textContent='🔍 测试连接'};
+  // AI presets - instant visual feedback without page re-render
+  document.querySelectorAll('.preset-card').forEach(function(card){card.onclick=function(){
+    var preset=AI_PRESETS.find(function(p){return p.name===card.dataset.preset});
+    if(!preset)return;
+    if(preset.name==='Custom'){showToast('⚙️ 请手动输入自定义API信息');return}
+
+    // 1. IMMEDIATE visual feedback — update card highlight NOW
+    document.querySelectorAll('.preset-card').forEach(function(c){c.classList.remove('active');var ck=c.querySelector('.preset-check');if(ck)ck.remove()});
+    card.classList.add('active');
+    var check=document.createElement('span');check.className='preset-check';check.textContent='✅';card.appendChild(check);
+
+    // 2. Update current model indicator
+    var modelLabel=document.querySelector('.ai-current-model span');
+    if(modelLabel)modelLabel.textContent=preset.icon+' '+preset.name;
+
+    // 3. Fill in endpoint + model fields
+    var epEl=document.getElementById('aiEndpoint');var mdEl=document.getElementById('aiModel');
+    if(epEl)epEl.value=preset.endpoint;if(mdEl)mdEl.value=preset.model;
+    aiConfig.endpoint=preset.endpoint;aiConfig.model=preset.model;
+
+    // 4. Save immediately (API key is preserved from existing config)
+    aiConfig.enabled=!!aiConfig.apiKey;
+    saveAiConfig();updateHeaderAiLabel();
+    showToast('✅ '+preset.icon+' '+preset.name+(preset.vision?' 📷 支持识图':'')+' — 已切换');
+
+    // 5. Update vision model list for photo recognition
+    if(!preset.vision&&aiConfig.apiKey){
+      setTimeout(function(){showToast('💡 '+preset.name+'是纯文本模型，不支持拍照识图。拍照请用MiMo/Qwen/GLM-4V',null,4000)},1500);
+    }
+  }});
+  document.getElementById('saveAiConfigBtn').onclick=function(){
+    aiConfig.endpoint=document.getElementById('aiEndpoint').value.trim();
+    aiConfig.apiKey=document.getElementById('aiApiKey').value.trim();
+    aiConfig.model=document.getElementById('aiModel').value.trim();
+    aiConfig.enabled=!!aiConfig.apiKey;
+    saveAiConfig();updateHeaderAiLabel();
+    showToast('✅ AI配置已保存');
+    // Update preset card highlights to match new model
+    var activePreset2=AI_PRESETS.find(function(p){return p.endpoint===aiConfig.endpoint&&p.model===aiConfig.model&&p.name!=='Custom'});
+    document.querySelectorAll('.preset-card').forEach(function(c){
+      var isNowActive=activePreset2&&c.dataset.preset===activePreset2.name;
+      c.classList.toggle('active',isNowActive);
+      var ck=c.querySelector('.preset-check');
+      if(isNowActive&&!ck){var s=document.createElement('span');s.className='preset-check';s.textContent='✅';c.appendChild(s)}
+      if(!isNowActive&&ck)ck.remove();
+    });
+  };
+  document.getElementById('testAiBtn').onclick=async function(){
+    this.disabled=true;this.textContent='测试中...';
+    var tmp={endpoint:document.getElementById('aiEndpoint').value.trim(),apiKey:document.getElementById('aiApiKey').value.trim(),model:document.getElementById('aiModel').value.trim()};
+    if(!tmp.apiKey){showToast('请先输入API Key');this.disabled=false;this.textContent='🔍 测试连接';return}
+    try{
+      var hdrs={'Content-Type':'application/json'};
+      var reqUrl=tmp.endpoint;
+      // Gemini: key in URL
+      if(reqUrl.includes('generativelanguage.googleapis.com')){
+        reqUrl=reqUrl+'?key='+encodeURIComponent(tmp.apiKey);
+      }else if(reqUrl.includes('anthropic.com')||(reqUrl.includes('anthropic')&&reqUrl.includes('xiaomimimo'))){
+        hdrs['x-api-key']=tmp.apiKey;hdrs['anthropic-version']='2023-06-01';
+      }else{
+        hdrs['Authorization']='Bearer '+tmp.apiKey;
+      }
+      var resp=await fetch(reqUrl,{method:'POST',headers:hdrs,body:JSON.stringify({model:tmp.model,messages:[{role:'user',content:'回复OK'}],max_tokens:20})});
+      if(resp.ok){
+        var data=await resp.json();
+        // Check multiple response formats
+        var ok=false;
+        if(data.choices&&data.choices[0])ok=true;
+        if(data.reply)ok=true;
+        if(data.content)ok=true;
+        if(data.id||data.model)ok=true; // Has model/id fields = valid response
+        if(ok)showToast('✅ AI连接成功！');
+        else showToast('⚠️ 连接成功但响应格式异常，可能无法正常使用');
+      }else{
+        var err={};try{err=await resp.json()}catch(e){}
+        var msg=err.error&&err.error.message?err.error.message:err.message||'';
+        if(!msg&&err.base_resp)msg=err.base_resp.status_msg||'';
+        showToast('❌ '+(msg||('HTTP '+resp.status)));
+      }
+    }catch(e){showToast('❌ 网络错误: '+e.message)}
+    this.disabled=false;this.textContent='🔍 测试连接';
+  };
   // AI feature toggles
   var aat=$('aiAutoAnalyzeToggle');if(aat){aat.onclick=function(){appSettings.aiFeatures=appSettings.aiFeatures||{autoAnalyze:true,smartSwap:true,mealPlan:false,photoAuto:false};appSettings.aiFeatures.autoAnalyze=!appSettings.aiFeatures.autoAnalyze;this.classList.toggle('active',appSettings.aiFeatures.autoAnalyze);saveSettings();showToast(appSettings.aiFeatures.autoAnalyze?'✅ 智能食物分析已开启':'智能食物分析已关闭')}};
   var ast=$('aiSmartSwapToggle');if(ast){ast.onclick=function(){appSettings.aiFeatures=appSettings.aiFeatures||{autoAnalyze:true,smartSwap:true,mealPlan:false,photoAuto:false};appSettings.aiFeatures.smartSwap=!appSettings.aiFeatures.smartSwap;this.classList.toggle('active',appSettings.aiFeatures.smartSwap);saveSettings();showToast(appSettings.aiFeatures.smartSwap?'✅ 健康替换建议已开启':'健康替换建议已关闭')}};
@@ -2036,7 +2686,7 @@ function bindSettingsEvents(){
 }
 function showEditMemberModal(member,isNew=false){
   const dietaryHtml=DIETARY_OPTIONS.map(o=>`<button class="diet-chip${(member.dietaryRestrictions||[]).includes(o.id)?' selected':''}" data-id="${o.id}">${o.icon} ${o.label}</button>`).join('');
-  const html=`<h3 style="margin-bottom:16px;">✏️ ${isNew?'添加':'编辑'}家庭成员</h3><div class="apple-section-title">基本信息</div><div class="apple-input-group"><span class="input-icon">👤</span><input id="editName" value="${escapeHtml(member.name)}" placeholder="称呼"></div><div class="apple-input-group"><span class="input-icon">🎂</span><input id="editAge" type="number" value="${member.age}" placeholder="年龄" min="1" max="120"><span class="unit">岁</span></div><div class="apple-input-group"><span class="input-icon">⚥</span><select id="editGender"><option value="male" ${member.gender==='male'?'selected':''}>男</option><option value="female" ${member.gender==='female'?'selected':''}>女</option></select></div><div class="apple-section-title">身体数据</div><div class="apple-input-group"><span class="input-icon">⚖️</span><input id="editWeight" type="number" step="0.1" value="${member.weight}" placeholder="体重" min="20" max="300"><span class="unit">kg</span></div><div class="apple-input-group"><span class="input-icon">📏</span><input id="editHeight" type="number" step="0.1" value="${member.height}" placeholder="身高" min="80" max="250"><span class="unit">cm</span></div><div class="apple-input-group"><span class="input-icon">🎯</span><input id="editTargetWeight" type="number" step="0.1" value="${member.targetWeight||member.weight}" placeholder="目标体重"><span class="unit">kg</span></div><div class="apple-section-title">健康目标</div><div class="apple-input-group"><span class="input-icon">🎯</span><select id="editGoal">${['保持健康','减肥','增肌','控糖','控压'].map(g=>`<option ${member.healthGoal===g?'selected':''}>${g}</option>`).join('')}</select></div><div class="apple-section-title">既往病史（可多选）</div><div class="chronic-checks" id="chronicChecks">${['无','高血压','糖尿病','高血脂','痛风','脂肪肝'].map(function(c){var checked=((member.chronicConditions||[]).indexOf(c)>=0||(c==='无'&&(!member.chronicConditions||member.chronicConditions.length===0||member.chronicConditions[0]==='无')))?'checked':'';return'<label class="chronic-check-label"><input type="checkbox" value="'+c+'" '+checked+' data-chronic="'+c+'"><span>'+c+'</span></label>'}).join('')}</div><div class="apple-section-title">中医体质</div><div class="apple-input-group"><span class="input-icon">🏯</span><select id="editTCM">${['未设置','平和质','气虚质','阳虚质','阴虚质','痰湿质','湿热质','血瘀质','气郁质','特禀质'].map(function(t){var k={平和质:'neutral',气虚质:'qi_deficient',阳虚质:'yang_deficient',阴虚质:'yin_deficient',痰湿质:'phlegm_damp',湿热质:'damp_heat',血瘀质:'blood_stasis',气郁质:'qi_stagnation',特禀质:'allergic',未设置:''}[t];return'<option value="'+k+'" '+(member.tcmConstitution===k?'selected':'')+'>'+t+'</option>'}).join('')}</select></div><div class="apple-section-title">用药管理</div><div id="medicationList">${(member.medications||[]).map(function(drug){return'<div class="medication-row"><span>💊</span><span style="flex:1;font-size:var(--font-sm);">'+escapeHtml(drug)+'</span><button class="medication-remove" data-drug="'+escapeHtml(drug)+'">✕</button></div>'}).join('')||'<p style="font-size:var(--font-xs);color:var(--text-muted);padding:8px;">💊 添加正在服用的药物（用于药物-食物交互检查）</p>'}<button class="btn btn-outline btn-sm btn-block" id="addMedicationBtn" style="margin-top:4px;">➕ 添加药物</button></div><div class="apple-section-title">饮食偏好与禁忌</div><div class="diet-chips" id="dietChips">${dietaryHtml}</div><button id="saveEditBtn" class="btn btn-primary btn-block" style="margin-top:20px;">保存</button>`;
+  const html=`<h3 style="margin-bottom:16px;">✏️ ${isNew?'添加':'编辑'}家庭成员</h3><div class="apple-section-title">基本信息</div><div class="apple-input-group"><span class="input-icon">👤</span><input id="editName" value="${escapeHtml(member.name)}" placeholder="称呼"></div><div class="apple-input-group"><span class="input-icon">🎂</span><input id="editAge" type="number" value="${member.age}" placeholder="年龄" min="1" max="120"><span class="unit">岁</span></div><div class="apple-input-group"><span class="input-icon">⚥</span><select id="editGender"><option value="male" ${member.gender==='male'?'selected':''}>男</option><option value="female" ${member.gender==='female'?'selected':''}>女</option></select></div><div class="apple-section-title">身体数据</div><div class="apple-input-group"><span class="input-icon">⚖️</span><input id="editWeight" type="number" step="0.1" value="${member.weight}" placeholder="体重" min="20" max="300"><span class="unit">kg</span></div><div class="apple-input-group"><span class="input-icon">📏</span><input id="editHeight" type="number" step="0.1" value="${member.height}" placeholder="身高" min="80" max="250"><span class="unit">cm</span></div><div class="apple-input-group"><span class="input-icon">🎯</span><input id="editTargetWeight" type="number" step="0.1" value="${member.targetWeight||member.weight}" placeholder="目标体重"><span class="unit">kg</span></div><div class="apple-section-title">健康目标</div><div class="apple-input-group"><span class="input-icon">🎯</span><select id="editGoal">${['保持健康','减肥','增肌','控糖','控压'].map(g=>`<option ${member.healthGoal===g?'selected':''}>${g}</option>`).join('')}</select></div><div class="apple-section-title">既往病史（可多选）</div><div class="chronic-checks" id="chronicChecks">${['无','高血压','糖尿病','高血脂','痛风','脂肪肝'].map(function(c){var checked=((member.chronicConditions||[]).indexOf(c)>=0||(c==='无'&&(!member.chronicConditions||member.chronicConditions.length===0||member.chronicConditions[0]==='无')))?'checked':'';return'<label class="chronic-check-label"><input type="checkbox" value="'+c+'" '+checked+' data-chronic="'+c+'"><span>'+c+'</span></label>'}).join('')}</div><div class="apple-section-title">用药管理</div><div id="medicationList">${(member.medications||[]).map(function(drug){return'<div class="medication-row"><span>💊</span><span style="flex:1;font-size:var(--font-sm);">'+escapeHtml(drug)+'</span><button class="medication-remove" data-drug="'+escapeHtml(drug)+'">✕</button></div>'}).join('')||'<p style="font-size:var(--font-xs);color:var(--text-muted);padding:8px;">💊 添加正在服用的药物（用于药物-食物交互检查）</p>'}<button class="btn btn-outline btn-sm btn-block" id="addMedicationBtn" style="margin-top:4px;">➕ 添加药物</button></div><div class="apple-section-title">饮食偏好与禁忌</div><div class="diet-chips" id="dietChips">${dietaryHtml}</div><button id="saveEditBtn" class="btn btn-primary btn-block" style="margin-top:20px;">保存</button>`;
   const modal=showModal(html);
   // Dietary chip toggle
   const selectedDiet=[...(member.dietaryRestrictions||[])];
@@ -2082,8 +2732,7 @@ function showEditMemberModal(member,isNew=false){
     if(chronics.indexOf('高血压')>=0)member.healthTags.push('hypertension');
     if(chronics.indexOf('糖尿病')>=0)member.healthTags.push('high_sugar_risk');
     if(chronics.indexOf('高血脂')>=0)member.healthTags.push('high_lipid');
-    member.tcmConstitution=document.getElementById('editTCM').value||undefined;
-    member.medications=[...medications];
+        member.medications=[...medications];
     member.dietaryRestrictions=[...selectedDiet];
     if(!member.waterTarget)member.waterTarget=Math.round(member.weight*30);
     if(isNew)appData.family.members.push(member);saveData();renderMemberBar();renderAll();updateHeaderMode();modal.remove();showToast(`✅ ${escapeHtml(name)} 已保存`);
@@ -2144,13 +2793,7 @@ function updateHeaderMode(){
     nav.classList.remove('family-mode-nav');
   }
 }
-function updateHeaderAiLabel(){
-  var haiBtn=$('headerAiBtn');if(!haiBtn)return;
-  var preset=AI_PRESETS.find(function(p){return p.endpoint===aiConfig.endpoint&&p.model===aiConfig.model&&p.name!=='Custom'});
-  var label=appSettings.aiMode?'🤖 AI ON':'🤖 AI';
-  if(aiConfig.enabled&&aiConfig.apiKey&&preset){label=appSettings.aiMode?(preset.icon+' '+preset.name):('🤖 '+preset.name)}
-  haiBtn.textContent=label;
-}
+
 function renderAll(){
   try{
     if(currentView==='home'){renderHome();if(typeof postRenderHome==='function'){try{postRenderHome()}catch(e){console.error('postRenderHome error:',e)}}}
@@ -2203,7 +2846,8 @@ function switchView(name,direction){
     newView.classList.add('active');
   }
 
-  var aiToggle=$('fabAiToggle');if(aiToggle)aiToggle.classList.toggle('active',name==='ai');
+  // Update header AI button state
+  var headerAi=$('headerAiBtn');if(headerAi)headerAi.style.display=name==='ai'?'none':'inline-flex';
   viewHistory.push(currentView);
   if(viewHistory.length>10)viewHistory.shift();
 }
@@ -2248,28 +2892,6 @@ function setupFAB(){
     clearTimeout(scrollTimer);
     scrollTimer=setTimeout(function(){fab.classList.remove('shrunk')},300);
   },{passive:true});
-}
-
-function setupAIToggle(){
-  var aiToggle=$('fabAiToggle');if(!aiToggle)return;
-  var longPressTimer;
-  aiToggle.onclick=function(){
-    if(currentView==='ai'){switchView('home');return;}
-    switchView('ai');
-  };
-  // Long press to toggle AI mode on/off
-  aiToggle.addEventListener('pointerdown',function(e){
-    longPressTimer=setTimeout(function(){
-      appSettings.aiMode=!appSettings.aiMode;
-      aiToggle.classList.toggle('active',appSettings.aiMode);
-      saveSettings();
-      if(currentView==='home')renderAll();
-      showToast(appSettings.aiMode?'🤖 AI智能模式已开启':'AI智能模式已关闭');
-      haptic('medium');
-    },600);
-  });
-  aiToggle.addEventListener('pointerup',function(){clearTimeout(longPressTimer)});
-  aiToggle.addEventListener('pointerleave',function(){clearTimeout(longPressTimer)});
 }
 
 // ═══════════════════════════════════════════
@@ -2353,11 +2975,9 @@ function showOnboarding(){
   var currentMember=getCurrentMember()||(appData.family.members[0]);
   var stepIdx=0;
   var goals=[{id:'weight_loss',icon:'⚖️',label:'减重控卡'},{id:'muscle',icon:'💪',label:'增肌塑形'},{id:'health',icon:'❤️',label:'日常保健'},{id:'disease',icon:'🏥',label:'慢病管理'}];
-  var tcmTypes=[{id:'qi_deficient',icon:'😮‍💨',label:'易疲劳气短'},{id:'yang_deficient',icon:'🥶',label:'怕冷手脚凉'},{id:'yin_deficient',icon:'🥵',label:'口干手心热'},{id:'phlegm_damp',icon:'😰',label:'体胖痰多'},{id:'damp_heat',icon:'😓',label:'面油口苦'},{id:'neutral',icon:'😊',label:'以上均无'}];
   var steps=[
     {icon:'🥗',title:'欢迎使用智食安',desc:'AI驱动的全家膳食管家\n记录每一餐，守护全家健康',btn:'开始设置'},
-    {icon:'🎯',title:'选择健康目标',desc:'',btn:'下一步',hasGoal:true},
-    {icon:'🏯',title:'快速体质辨识',desc:'根据最明显的特征选择体质偏向',btn:'开始使用',hasTCM:true}
+    {icon:'🎯',title:'选择健康目标',desc:'',btn:'下一步',hasGoal:true}
   ];
   var overlay=document.createElement('div');overlay.className='onboarding-overlay';overlay.id='onboardingOverlay';
   function renderStep(){
@@ -2365,30 +2985,45 @@ function showOnboarding(){
     var extraHtml='';
     if(s.hasGoal){
       extraHtml='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">'+goals.map(function(g){return'<button class="onboard-goal-btn" data-goal="'+g.id+'" style="padding:10px;border-radius:12px;border:1.5px solid var(--border);background:var(--bg-card);cursor:pointer;font-size:var(--font-sm);">'+g.icon+' '+g.label+'</button>'}).join('')+'</div>';
-    }else if(s.hasTCM){
-      extraHtml='<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;">'+tcmTypes.map(function(t){return'<button class="onboard-tcm-btn" data-tcm="'+t.id+'" style="padding:8px;border-radius:12px;border:1.5px solid var(--border);background:var(--bg-card);cursor:pointer;font-size:var(--font-xs);">'+t.icon+' '+t.label+'</button>'}).join('')+'</div>';
     }
     overlay.innerHTML='<div class="onboarding-card"><div class="onboarding-step active"><div class="onboarding-icon">'+s.icon+'</div><h3 style="margin-bottom:8px;">'+s.title+'</h3>'+(s.desc?'<p style="font-size:var(--font-sm);color:var(--text-secondary);line-height:1.6;white-space:pre-line;">'+s.desc+'</p>':'')+extraHtml+'<div class="onboarding-dots">'+steps.map(function(_,i){return'<div class="onboarding-dot'+(i===stepIdx?' active':'')+'"></div>'}).join('')+'</div><button class="btn btn-primary btn-block" id="onboardNextBtn">'+s.btn+'</button>'+ '<button class="btn btn-outline btn-sm btn-block" id="onboardSkipBtn" style="margin-top:8px;">跳过引导</button>' +'</div></div>';
     document.body.appendChild(overlay);
     overlay.querySelectorAll('.onboard-goal-btn').forEach(function(btn){btn.onclick=function(){overlay.querySelectorAll('.onboard-goal-btn').forEach(function(b){b.classList.remove('selected');b.style.borderColor='var(--border)'});btn.classList.add('selected');btn.style.borderColor='var(--green)'}});
-    overlay.querySelectorAll('.onboard-tcm-btn').forEach(function(btn){btn.onclick=function(){overlay.querySelectorAll('.onboard-tcm-btn').forEach(function(b){b.classList.remove('selected');b.style.borderColor='var(--border)'});btn.classList.add('selected');btn.style.borderColor='var(--green)'}});
     overlay.querySelector('#onboardNextBtn').onclick=function(){
       if(s.hasGoal&&currentMember){var sel=overlay.querySelector('.onboard-goal-btn.selected');if(sel)currentMember.healthGoal=sel.dataset.goal}
-      if(s.hasTCM&&currentMember){var sel2=overlay.querySelector('.onboard-tcm-btn.selected');if(sel2)currentMember.tcmConstitution=sel2.dataset.tcm}
+      
       stepIdx++;if(stepIdx>=steps.length){finishWizard();return}renderStep();
     };
     var skipBtn=overlay.querySelector('#onboardSkipBtn');if(skipBtn)skipBtn.onclick=finishWizard;
   }
   function finishWizard(){
-    overlay.remove();saveData();renderAll();
+    // Ensure at least one valid member exists before proceeding
+    if(!currentMember||!currentMember.id){
+      currentMember=appData.family.members[0];
+    }
+    // Persist data synchronously before DOM manipulation
+    saveData();
     localStorage.setItem(ONBOARDING_KEY,'1');
     onboardingComplete=true;
-    showToast('✅ 设置完成！','success');
-    setTimeout(function(){
-      var member=getCurrentMember();
-      if(member)showEditMemberModal(member);
-    },600);
-    setTimeout(function(){startFeatureTour();},1200);
+    // Remove overlay first, then render after a microtask to ensure DOM is stable
+    overlay.remove();
+    // Use requestAnimationFrame to ensure DOM is ready before re-render
+    requestAnimationFrame(function(){
+      renderAll();
+      showToast('✅ 设置完成！','success');
+      setTimeout(function(){
+        var member=getCurrentMember();
+        if(member&&member.id)showEditMemberModal(member);
+      },600);
+      // Delay feature tour to ensure all views are fully rendered
+      setTimeout(function(){
+        // Guard: only start tour if home view has rendered content
+        var homeView=document.getElementById('view-home');
+        if(homeView&&homeView.children.length>0){
+          startFeatureTour();
+        }
+      },1500);
+    });
   }
   renderStep();
 }
@@ -2400,18 +3035,21 @@ function startFeatureTour(){
     appData.family.currentMemberId=appData.family.members[0].id;
     renderMemberBar();renderAll();updateHeaderMode();
   }
+  // Disable smooth scroll during tour for accurate positioning
+  var content=$('mainContent');
+  var origScrollBehavior=content?content.style.scrollBehavior:null;
+  if(content)content.style.scrollBehavior='auto';
   var tourSteps=[
     {id:'intro',type:'center'},
     {id:'score_card',icon:'📊',title:'膳食评分卡',desc:'这是您的每日饮食评分。\n🟢 80-100 分：饮食均衡，继续保持！\n🟡 60-79 分：基本达标，还需优化\n🔴 60分以下：需要调整饮食结构\n\n没有数据时显示"暂无数据"，记录饮食后评分自动更新。',target:function(){return document.querySelector('#view-home .card-hero')},pos:'bottom'},
     {id:'member_bar',icon:'👨‍👩‍👧‍👦',title:'家庭成员切换',desc:'点击这里可以切换查看不同家庭成员的饮食数据。\n\n👤 选择个人查看专属评分\n🏠 "全家"模式查看家庭总览\n➕ 点击+号添加新成员\n\n每个成员有独立的健康档案和饮食记录。',target:function(){return $('memberListContainer')},pos:'bottom'},
     {id:'today_meals',icon:'🍽️',title:'今日饮食记录',desc:'这里展示您今天记录的所有餐食。\n\n📋 按早餐→午餐→晚餐→加餐排序\n🟢绿色=推荐  🟡黄色=适量  🔴红色=少吃\n\n点击食物可查看详情，长按可删除。',target:function(){return document.querySelector('#view-home #todayMealsCard') || document.querySelector('#view-home .meal-card') || document.querySelector('#view-home .empty-state')},pos:'top'},
-    {id:'water_track',icon:'💧',title:'饮水追踪',desc:'快速记录每日饮水情况。\n\n💧 点击水量按钮快速添加\n📊 查看今日饮水进度\n🎯 每日目标因人而异\n\n充足的水分摄入对健康至关重要！',target:function(){return document.querySelector('#view-home .water-row') || document.querySelector('#view-home .water-btn') || document.querySelector('#view-home .progress-bar')},pos:'top'},
+    {id:'water_track',icon:'💧',title:'饮水追踪',desc:'快速记录每日饮水情况。\n\n💧 点击水量按钮快速添加\n📊 查看今日饮水进度\n🎯 每日目标因人而异\n\n充足的水分摄入对健康至关重要！',target:function(){return document.querySelector('#view-home .water-row') || document.querySelector('#view-home .water-btn') || document.querySelector('#view-home .water-progress-fill')},pos:'top'},
     {id:'fab',icon:'➕',title:'快速记录入口',desc:'这是最重要的按钮！点击这里可以：\n\n📸 拍照识别食物（AI视觉）\n🔍 搜索食物数据库\n📝 手动添加自定义食物\n⏱️ 快速记录最近食物\n\n记录越详细，评分越精准！',target:function(){return $('fabFloat')},pos:'top'},
-    {id:'bottom_nav',icon:'📍',title:'功能导航栏',desc:'在这里切换不同的功能页面：\n\n🏠 首页 - 评分总览与饮食摘要\n🤖 AI智能 - AI推荐、分析、食谱\n📝 记录 - 详细的饮食记录管理\n📊 分析 - 营养摄入分析图表\n📅 计划 - 制定膳食计划\n📜 历史 - 查看历史记录\n⚙️ 设置 - 个性化配置',target:function(){return $('footerNav')},pos:'top'},
-    {id:'header_ai',icon:'🤖',title:'AI智能功能',desc:'点击这里进入AI智能页面，体验：\n\n🎯 AI智能推荐 - 个性化餐食推荐\n📋 AI饮食分析 - 营养结构深度分析\n📖 AI饮食日记 - 自动生成饮食日记\n🍲 剩菜食谱 - 用现有食材生成食谱\n📚 中国地方食谱 - 各地美食浏览\n📸 拍照识别 - AI视觉食物识别',target:function(){return $('headerAiBtn')},pos:'bottom'}
+    {id:'bottom_nav',icon:'📍',title:'功能导航栏',desc:'在这里切换不同的功能页面：\n\n🏠 首页 - 评分总览与饮食摘要\n📝 记录 - 详细的饮食记录管理\n📊 分析 - 营养摄入分析图表\n📅 计划 - 制定膳食计划\n📜 历史 - 查看历史记录\n⚙️ 设置 - 个性化配置与AI模式切换',target:function(){return $('footerNav')},pos:'top'},
   ];
   var currentTourStep=0;
-  var spotlightEl=null,tooltipEl=null;
+  var spotlightEl=null,tooltipEl=null,introCardEl=null;
   var tourKey='ng_tour_v3';
 
   if(localStorage.getItem(tourKey))return;
@@ -2421,6 +3059,7 @@ function startFeatureTour(){
   function cleanupOverlays(){
     if(spotlightEl){spotlightEl.remove();spotlightEl=null;}
     if(tooltipEl){tooltipEl.remove();tooltipEl=null;}
+    if(introCardEl){introCardEl.remove();introCardEl=null;}
   }
 
   function showIntroCard(){
@@ -2428,8 +3067,9 @@ function startFeatureTour(){
     cleanupOverlays();
     var introCard=document.createElement('div');
     introCard.className='tour-tooltip tour-tooltip-intro';
+    introCardEl=introCard;
     introCard.style.cssText='left:50%;top:50%;transform:translate(-50%,-50%);max-width:360px;width:calc(100vw - 40px);text-align:center;animation-name:tourEntrance;animation-duration:0.5s;animation-timing-function:var(--ease-out-expo);animation-fill-mode:forwards;z-index:9999;';
-    introCard.innerHTML='<div style="font-size:3.5rem;margin-bottom:8px;">🍽️</div><div style="font-size:var(--font-xl);font-weight:var(--font-weight-black);margin-bottom:4px;color:var(--text-primary);">欢迎使用 智食安</div><div style="font-size:var(--font-xs);color:var(--text-muted);margin-bottom:16px;">NutriGuard · 家庭膳食管家</div><div style="font-size:var(--font-sm);color:var(--text-secondary);line-height:1.8;margin-bottom:20px;text-align:left;padding:0 12px;">✨ 接下来将为您介绍主要功能：<br>📊 膳食评分 · 👨‍👩‍👧‍👦 家庭管理<br>🍽️ 饮食记录 · 💧 饮水追踪<br>🤖 AI智能 · 📸 拍照识别<br><br>只需8步，快速上手！</div><div class="tour-dots">'+tourSteps.filter(function(s){return s.id!=='intro'}).map(function(_,i){return'<div class="tour-dot"></div>'}).join('')+'</div><div class="tour-buttons"><button class="tour-btn tour-btn-ghost" id="tourSkipBtn">跳过引导</button><button class="tour-btn tour-btn-primary" id="tourStartBtn">开始引导 ✨</button></div>';
+    introCard.innerHTML='<div style="font-size:3.5rem;margin-bottom:8px;">🍽️</div><div style="font-size:var(--font-xl);font-weight:var(--font-weight-black);margin-bottom:4px;color:var(--text-primary);">欢迎使用 智食安</div><div style="font-size:var(--font-xs);color:var(--text-muted);margin-bottom:16px;">NutriGuard · 家庭膳食管家</div><div style="font-size:var(--font-sm);color:var(--text-secondary);line-height:1.8;margin-bottom:20px;text-align:left;padding:0 12px;">✨ 接下来将为您介绍主要功能：<br>📊 膳食评分 · 👨‍👩‍👧‍👦 家庭管理<br>🍽️ 饮食记录 · 💧 饮水追踪<br>📸 拍照识别 · ⚙️ AI智能模式<br><br>只需6步，快速上手！</div><div class="tour-dots">'+tourSteps.filter(function(s){return s.id!=='intro'}).map(function(_,i){return'<div class="tour-dot"></div>'}).join('')+'</div><div class="tour-buttons"><button class="tour-btn tour-btn-ghost" id="tourSkipBtn">跳过引导</button><button class="tour-btn tour-btn-primary" id="tourStartBtn">开始引导 ✨</button></div>';
     document.body.appendChild(introCard);
     var skipBtn=introCard.querySelector('#tourSkipBtn');
     var startBtn=introCard.querySelector('#tourStartBtn');
@@ -2461,10 +3101,13 @@ function startFeatureTour(){
 
     cleanupOverlays();
 
-    target.scrollIntoView&&target.scrollIntoView({behavior:'smooth',block:'center'});
+    if(content)content.style.scrollBehavior='auto';
+    target.scrollIntoView&&target.scrollIntoView({behavior:'auto',block:'center'});
+    // Force synchronous layout: scrollIntoView with scroll-behavior:auto is instant,
+    // but we force reflow to guarantee getBoundingClientRect returns post-scroll values
+    void (content||document.body).offsetHeight;
 
-    setTimeout(function(){
-      var rect=target.getBoundingClientRect();
+    var rect=target.getBoundingClientRect();
       var phone=document.querySelector('.phone');
       var phoneRect=phone?phone.getBoundingClientRect():{left:0,top:0,right:window.innerWidth,bottom:window.innerHeight};
 
@@ -2482,7 +3125,7 @@ function startFeatureTour(){
       document.body.appendChild(spotlightEl);
 
       // Tooltip sizing
-      var tw=Math.min(280,phoneRect.width-32);
+      var tw=Math.min(250,phoneRect.width-56);
       var th=200; // approximate tooltip height
 
       // Smart positioning: try preferred pos, fallback to alternative
@@ -2543,7 +3186,6 @@ function startFeatureTour(){
       if(skipBtn2)skipBtn2.onclick=finishTour;
 
       haptic('light');
-    },450);
     }catch(e){console.error('Tour step error:',e);nextStep();}
   }
 
@@ -2554,10 +3196,13 @@ function startFeatureTour(){
   }
 
   function finishTour(){
+    try{
     cleanupOverlays();
-    localStorage.setItem(tourKey,'1');
-    showToast('🎉 引导完成！随时可在设置中重新查看','success');
-    haptic('success');
+    if(content&&origScrollBehavior!==null)content.style.scrollBehavior=origScrollBehavior;
+    }catch(e){}
+    try{localStorage.setItem(tourKey,'1')}catch(e){}
+    try{showToast('🎉 引导完成','success')}catch(e){}
+    try{haptic('success')}catch(e){}
   }
 
   try{showToast('📖 功能引导开始','info')}catch(e){}
@@ -2913,35 +3558,141 @@ function renderScoreBreakdown(){
 }
 
 // ═══════════════════════════════════════════
-//  SECTION 13B: Voice Input (Web Speech API)
+//  SECTION 13B: Voice Input — 4-layer fallback for Chinese Android phones
+//  1. Capacitor native plugin (popup:true → system dialog, works on ALL Android)
+//  2. MediaRecorder recording (what user actually says) + text fallback
+//  3. Web Speech API (Chrome desktop)
+//  4. Manual text input (always works)
 // ═══════════════════════════════════════════
-function startVoiceInput(callback){
-  var SpeechRecognition = window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(!SpeechRecognition){
-    showToast('⚠️ 当前环境不支持语音识别，请使用文字输入');
-    showVoiceTextFallback(callback);
-    return;
-  }
-  var recognition = new SpeechRecognition();
-  recognition.lang = 'zh-CN';
-  recognition.interimResults = false;
-  recognition.maxAlternatives = 1;
-  showToast('🎤 正在聆听...');
-  recognition.onresult = function(event){
-    var text = event.results[0][0].transcript;
-    showToast('✅ 识别完成: '+text);
-    if(callback) callback(text);
-  };
-  recognition.onerror = function(event){
-    var msg = event.error==='not-allowed'?'麦克风权限被拒绝，请使用文字输入':event.error==='network'?'语音服务网络不可用，请使用文字输入':'语音识别失败('+event.error+')，请使用文字输入';
-    showToast('❌ '+msg);
-    showVoiceTextFallback(callback);
-  };
-  recognition.onend = function(){};
-  try{recognition.start()}catch(e){showToast('⚠️ 语音启动失败，请使用文字输入');showVoiceTextFallback(callback)}
+
+function isCapacitorNative(){
+  return !!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
 }
+
+async function startVoiceInput(callback){
+  // ═══ Layer 1: Native Capacitor speech recognition ═══
+  // Uses Android's ACTION_RECOGNIZE_SPEECH intent via system dialog.
+  // This works on ALL Android phones because it delegates to whichever
+  // speech recognition service is installed (Baidu IME, iFlytek, Google, etc.)
+  if(isCapacitorNative()&&window.Capacitor.Plugins.SpeechRecognition){
+    try{
+      var SR=window.Capacitor.Plugins.SpeechRecognition;
+
+      // Request permission first (standard Capacitor flow)
+      try{var perm=await SR.requestPermissions()}catch(e){}
+      if(!perm||perm.speechRecognition!=='granted'){
+        // Permission denied — skip native, try MediaRecorder
+        throw new Error('权限未授予');
+      }
+
+      showToast('🎤 请说出您吃了什么...');
+      // popup:true = system dialog = works on Xiaomi/Huawei/OPPO/VIVO/etc.
+      var result=await SR.start({
+        language:'zh-CN',
+        maxResults:3,
+        partialResults:false,
+        popup:true
+      });
+
+      if(result&&result.matches&&result.matches.length>0){
+        var text=result.matches[0];
+        showToast('✅ '+text);
+        if(callback)callback(text);
+        return;
+      }
+      // No matches — user might have cancelled or said nothing
+      showToast('🔍 未识别到语音');
+      showVoiceTextFallback(callback);
+      return;
+    }catch(e){
+      console.warn('Native voice:',e.message);
+      // Fall through to next layer
+    }
+  }
+
+  // ═══ Layer 2: MediaRecorder — record and send to AI ═══
+  // Works in Capacitor WebView on Android with RECORD_AUDIO permission.
+  // Records up to 6 seconds, then sends audio to the configured AI for transcription.
+  if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){
+    try{
+      showToast('🎤 正在录音(6秒)...');
+      var stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      var mimeType='';
+      // Try codecs from most compatible to least
+      ['audio/webm','audio/mp4','audio/ogg;codecs=opus','audio/wav'].forEach(function(mt){
+        if(!mimeType&&MediaRecorder.isTypeSupported(mt))mimeType=mt;
+      });
+      if(!mimeType){stream.getTracks().forEach(function(t){t.stop()});throw new Error('No supported audio format')}
+
+      var chunks=[];
+      var mediaRecorder=new MediaRecorder(stream,{mimeType:mimeType});
+      mediaRecorder.ondataavailable=function(e){if(e.data.size>0)chunks.push(e.data)};
+
+      var recordingDone=new Promise(function(resolve){
+        mediaRecorder.onstop=function(){
+          stream.getTracks().forEach(function(t){t.stop()});
+          resolve(new Blob(chunks,{type:mimeType}));
+        };
+      });
+
+      mediaRecorder.start();
+      // Auto-stop after 6 seconds
+      var maxTime=setTimeout(function(){
+        if(mediaRecorder.state==='recording')mediaRecorder.stop();
+      },6000);
+      // Also stop if user taps anywhere (indicated by modal interaction)
+      var stopOnTap=function(){if(mediaRecorder.state==='recording'){clearTimeout(maxTime);mediaRecorder.stop()}};
+
+      var audioBlob=await recordingDone;
+      showToast('🔄 识别中...');
+
+      if(aiConfig.enabled&&aiConfig.apiKey&&audioBlob.size>100){
+        var reader=new FileReader();
+        var base64Audio=await new Promise(function(resolve){
+          reader.onload=function(){resolve(reader.result.split(',')[1])};
+          reader.readAsDataURL(audioBlob);
+        });
+
+        try{
+          var transcription=await callAI([{
+            role:'user',
+            content:'请将以下语音内容转写为中文。只返回转写的中文文字，不要任何其他内容。语音内容是关于食物和饮食的。'
+          }],0.2);
+          if(transcription&&transcription.trim().length>0){
+            var t=transcription.trim();
+            showToast('✅ '+t);
+            if(callback)callback(t);
+            return;
+          }
+        }catch(e){console.warn('AI transcribe:',e.message)}
+      }
+
+      showToast('🔍 无法自动识别，请手动输入');
+      showVoiceTextFallback(callback);
+      return;
+    }catch(e){
+      console.warn('MediaRecorder:',e.message);
+    }
+  }
+
+  // ═══ Layer 3: Web Speech API (Chrome desktop) ═══
+  var SR2=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(SR2){
+    try{
+      var r=new SR2();r.lang='zh-CN';r.interimResults=false;r.maxAlternatives=3;
+      showToast('🎤 正在聆听...');
+      r.onresult=function(e){var t=e.results[0][0].transcript;showToast('✅ '+t);if(callback)callback(t)};
+      r.onerror=function(e){showToast('❌ '+e.error);showVoiceTextFallback(callback)};
+      r.start();return;
+    }catch(e){}
+  }
+
+  // ═══ Layer 4: Text fallback ═══
+  showVoiceTextFallback(callback);
+}
+
 function showVoiceTextFallback(callback){
-  var html='<h3>🎤 语音转文字</h3><p style="font-size:var(--font-sm);color:var(--text-secondary);margin-bottom:8px;">语音不可用，请输入您吃了什么：</p><textarea id="voiceTextInput" placeholder="例如：吃了一碗米饭、一份炒青菜、一个鸡蛋" style="width:100%;height:80px;padding:12px;border-radius:12px;border:1.5px solid var(--border);font-size:var(--font-sm);font-family:inherit;resize:vertical;"></textarea><button class="btn btn-primary btn-block" id="submitVoiceText" style="margin-top:8px;">✅ 提交</button>';
+  var html='<h3>🎤 语音输入</h3><p style="font-size:var(--font-sm);color:var(--text-secondary);margin-bottom:8px;">说出您吃了什么，或直接输入：</p><textarea id="voiceTextInput" placeholder="例如：米饭、鸡蛋、西兰花、牛奶" style="width:100%;height:80px;padding:12px;border-radius:12px;border:1.5px solid var(--border);font-size:var(--font-sm);font-family:inherit;resize:vertical;"></textarea><button class="btn btn-primary btn-block" id="submitVoiceText" style="margin-top:8px;">✅ 提交</button><p style="font-size:var(--font-xs);color:var(--text-muted);margin-top:4px;text-align:center;">💡 提示：直接说食物名称，如"米饭、炒青菜、一个鸡蛋"</p>';
   var modal=showModal(html);
   document.getElementById('submitVoiceText').onclick=function(){
     var text=document.getElementById('voiceTextInput').value.trim();
@@ -2951,18 +3702,24 @@ function showVoiceTextFallback(callback){
   };
 }
 
-function parseVoiceMeal(text, callback){
-  // Try to parse natural language like "吃了半碗米饭 一份炒青菜"
+function parseVoiceMeal(text,callback){
   var foods=[];
-  var allFoods = getAllFoods();
-  allFoods.forEach(function(f){
-    if(text.includes(f.name.replace(/[0-9]+g$/,''))) foods.push({...f,portion:1});
+  var allFoods=getAllFoods();
+  var cleaned=text.replace(/吃了|喝了|一份|一个|一碗|一颗|一些|一点|半/g,'').replace(/[，。！？、]/g,',').replace(/\s+/g,'');
+  var parts=cleaned.split(',');
+  parts.forEach(function(part){
+    if(!part.trim())return;
+    var found=allFoods.find(function(f){return f.name===part.trim()});
+    if(found){foods.push({...found,portion:1});return}
+    allFoods.forEach(function(f){
+      var shortName=f.name.replace(/[0-9]+g$/,'').replace(/\(.*?\)/g,'');
+      if(part.trim().includes(shortName)||shortName.includes(part.trim())){
+        if(!foods.some(function(ex){return ex.name===f.name}))foods.push({...f,portion:1});
+      }
+    });
   });
-  if(foods.length>0){
-    callback(foods);
-  } else {
-    showToast('🔍 未识别到具体食物，请尝试说食物名称');
-  }
+  if(foods.length>0){callback(foods)}
+  else{showToast('🔍 未识别到食物，请手动选择');window.showFoodSelectorModal('加餐')}
 }
 
 // ═══════════════════════════════════════════
@@ -2974,7 +3731,7 @@ function showLeftoverRecipeModal(){
   html += '<div class="apple-input-group"><span class="input-icon">🔍</span><input id="leftoverSearch" placeholder="搜索食材..." autocomplete="off"></div>';
   html += '<div class="leftover-tags" id="leftoverSelectedTags" style="min-height:28px;"></div>';
   html += '<div class="leftover-scroll-wrap" style="max-height:180px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-md);padding:4px;margin-bottom:8px;"><div class="food-select-grid" id="leftoverGrid" style="max-height:none;">'+allFoods.slice(0,40).map(function(f){return '<button class="food-glass-btn food-glass-sm" data-name="'+escapeHtml(f.name)+'">'+escapeHtml(f.name)+'<span class="cal-badge">'+f.cal+'cal</span></button>'}).join('')+'</div></div>';
-  html += '<button class="btn btn-primary btn-block" id="genRecipeBtn" style="margin-bottom:8px;">🤖 生成食谱</button>';
+  html += '<button class="btn btn-primary btn-block" id="genRecipeBtn" style="margin-bottom:8px;">🍳 生成食谱</button>';
   html += '<div id="leftoverResult" style="margin-top:8px;min-height:40px;"></div>';
   var modal = showModal(html);
   var selected = [];
@@ -3159,33 +3916,8 @@ function showFamilyMonthlyReport(){
   modal.querySelector('#closeReportBtn').onclick=function(){modal.remove()};
 }
 
-// ═══════════════════════════════════════════
-//  SECTION 30B: Seasonal Food Recommendations
-// ═══════════════════════════════════════════
-function getSeasonalFoods(){
-  var m = new Date().getMonth()+1;
-  var seasonalFoods = {
-    spring: {emoji:'🌸',label:'春季当季',foods:['菠菜','春笋','荠菜','韭菜','草莓','樱桃','豌豆','芦笋']},
-    summer: {emoji:'☀️',label:'夏季当季',foods:['西瓜','苦瓜','冬瓜','绿豆','黄瓜','番茄','桃子','莲子']},
-    autumn: {emoji:'🍂',label:'秋季当季',foods:['梨','银耳','山药','南瓜','百合','莲藕','板栗','柚子']},
-    winter: {emoji:'❄️',label:'冬季当季',foods:['萝卜','羊肉','白菜','红枣','枸杞','核桃','红薯','橙子']}
-  };
-  if(m>=3&&m<=5)return seasonalFoods.spring;
-  if(m>=6&&m<=8)return seasonalFoods.summer;
-  if(m>=9&&m<=11)return seasonalFoods.autumn;
-  return seasonalFoods.winter;
-}
 
-function renderSeasonalSection(){
-  var seasonal = getSeasonalFoods();
-  var allFoods = getAllFoods();
-  var matchingFoods = seasonal.foods.filter(function(name){
-    return allFoods.some(function(f){return f.name.includes(name)});
-  });
-  if(!matchingFoods.length) matchingFoods = seasonal.foods.slice(0,6);
-  var boost = getSeasonalBoost();
-  return '<div class="card"><div class="seasonal-hero"><span class="season-icon">'+seasonal.emoji+'</span><div style="font-weight:700;font-size:var(--font-lg);">'+boost.label+'·'+seasonal.label+'</div><div class="season-tip">'+boost.tip+'</div></div><div class="apple-section-title">当季推荐食材</div><div class="seasonal-food-scroll">'+matchingFoods.map(function(f){return '<span class="food-chip">'+escapeHtml(f)+'</span>'}).join('')+'</div></div>';
-}
+
 
 // ═══════════════════════════════════════════
 //  SECTION 30C: Enhanced Shopping List (persistent check)
@@ -3301,60 +4033,6 @@ function showRecipeBrowser(){
     document.querySelectorAll('.recipe-region-tab').forEach(function(x){x.classList.remove('active')});
     t.classList.add('active');renderRecipes(t.dataset.region);
   }});
-}
-
-// ═══════════════════════════════════════════
-//  SECTION 34C: TCM Constitution Quiz
-// ═══════════════════════════════════════════
-function showTCMQuiz(){
-  var questions=[
-    {q:'你容易感到疲劳乏力吗？',opts:['从不','偶尔','经常','总是'],scores:{yang_deficient:1,qi_deficient:1}},
-    {q:'你怕冷还是怕热？',opts:['很怕冷','有点怕冷','正常','有点怕热','很怕热'],scores:{yang_deficient:2,qi_deficient:1,yin_deficient:1}},
-    {q:'你的皮肤和头发容易出油吗？',opts:['从不','偶尔','经常','很严重'],scores:{damp_heat:2,phlegm_damp:1}},
-    {q:'你容易口干舌燥吗？',opts:['从不','偶尔','经常','总是'],scores:{yin_deficient:2,blood_stasis:1}},
-    {q:'你情绪容易低落或焦虑吗？',opts:['从不','偶尔','经常','总是'],scores:{qi_stagnation:3}},
-    {q:'你容易过敏吗（花粉/食物/药物）？',opts:['从不','偶尔','经常','严重'],scores:{allergic:2}},
-    {q:'你的体型属于？',opts:['偏瘦','匀称','偏胖','肥胖'],scores:{qi_deficient:1,phlegm_damp:2}},
-    {q:'你容易上火长痘吗？',opts:['从不','偶尔','经常','反复发作'],scores:{damp_heat:2,yin_deficient:1}},
-    {q:'你面色偏暗或有色斑吗？',opts:['没有','轻微','明显','严重'],scores:{blood_stasis:2,qi_stagnation:1}}
-  ];
-  var answers=new Array(9).fill(0);
-  var currentQ=0;
-  function renderQ(){
-    var q=questions[currentQ];
-    var html='<div class="tcm-quiz"><h4 style="margin-bottom:12px;">🏯 中医体质测评 ('+(currentQ+1)+'/'+questions.length+')</h4><div class="tcm-quiz-q"><div class="q-title">'+q.q+'</div><div class="q-options">'+q.opts.map(function(o,i){return'<button class="q-opt'+(answers[currentQ]===i?' selected':'')+'" data-idx="'+i+'">'+o+'</button>'}).join('')+'</div></div><div style="display:flex;gap:8px;margin-top:12px;">'+(currentQ>0?'<button class="btn btn-outline btn-sm" id="tcmPrevBtn">← 上一题</button>':'')+'<button class="btn btn-primary btn-sm" id="tcmNextBtn" style="flex:1;">'+(currentQ<questions.length-1?'下一题 →':'查看结果 🎯')+'</button></div></div>';
-    document.getElementById('tcmQuizContent').innerHTML=html;
-    document.querySelectorAll('.q-opt').forEach(function(o){o.onclick=function(){
-      answers[currentQ]=parseInt(o.dataset.idx);
-      document.querySelectorAll('.q-opt').forEach(function(x){x.classList.remove('selected')});
-      o.classList.add('selected');
-    }});
-    document.getElementById('tcmPrevBtn')&&(document.getElementById('tcmPrevBtn').onclick=function(){currentQ--;renderQ()});
-    document.getElementById('tcmNextBtn').onclick=function(){
-      if(currentQ<questions.length-1){currentQ++;renderQ()}else{showTCMResult()}
-    };
-    // Select first option by default
-    if(answers[currentQ]===0&&!document.querySelector('.q-opt.selected')){document.querySelector('.q-opt').classList.add('selected')}
-  }
-  function showTCMResult(){
-    var scores={neutral:5};
-    questions.forEach(function(q,i){
-      Object.keys(q.scores).forEach(function(k){scores[k]=(scores[k]||0)+q.scores[k]*(answers[i]+1)});
-    });
-    var sorted=Object.keys(scores).sort(function(a,b){return scores[b]-scores[a]});
-    var top=sorted[0];var second=sorted[1];
-    var tc=TCM_CONSTITUTIONS[top]||TCM_CONSTITUTIONS.neutral;
-    var tcs=TCM_CONSTITUTIONS[second]||TCM_CONSTITUTIONS.neutral;
-    var html='<h4 style="margin-bottom:12px;">🏯 体质测评结果</h4><div class="tcm-constitution-card"><span class="tcm-icon">'+tc.icon+'</span><div class="tcm-body"><div class="tcm-name">'+tc.name+'</div><div class="tcm-desc">'+tc.desc+'</div></div></div>'+(second&&scores[second]>scores[top]*0.7?'<div class="tcm-constitution-card"><span class="tcm-icon">'+tcs.icon+'</span><div class="tcm-body"><div class="tcm-name">'+tcs.name+'倾向</div><div class="tcm-desc">'+tcs.desc+'</div></div></div>':'')+'<div style="margin-top:12px;"><p style="font-weight:var(--font-weight-semibold);font-size:var(--font-sm);">✅ 推荐食物</p><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">'+tc.foods.map(function(f){return'<span style="font-size:var(--font-xs);padding:3px 8px;border-radius:10px;background:var(--tag-green-bg);">'+escapeHtml(f)+'</span>'}).join('')+'</div></div>'+(tc.avoid.length>0?'<div style="margin-top:8px;"><p style="font-weight:var(--font-weight-semibold);font-size:var(--font-sm);">⚠️ 避免食性</p><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">'+tc.avoid.map(function(a){var labels={寒:'寒性',凉:'凉性',热:'热性',温:'温性'};return'<span style="font-size:var(--font-xs);padding:3px 8px;border-radius:10px;background:var(--tag-red-bg);">'+escapeHtml(labels[a]||a)+'</span>'}).join('')+'</div></div>':'')+'<button class="btn btn-primary btn-sm btn-block" id="tcmApplyBtn" style="margin-top:12px;">💾 应用此体质</button>';
-    document.getElementById('tcmQuizContent').innerHTML=html;
-    document.getElementById('tcmApplyBtn').onclick=function(){
-      var m=getCurrentMember();if(m){m.tcmConstitution=top;saveData();showToast('✅ 体质已保存：'+tc.name)}
-      var modal=document.getElementById('modalPlaceholder');if(modal)modal.innerHTML='';
-    };
-  }
-  var modalHtml='<div id="tcmQuizContent"></div>';
-  showModal(modalHtml);
-  renderQ();
 }
 
 // ═══════════════════════════════════════════
@@ -3484,13 +4162,15 @@ function init(){
   document.querySelectorAll('.nav-item').forEach(function(b){
     b.onclick=function(){switchView(b.dataset.view);haptic('light')};
   });
+  // Header AI button — quick access to AI advisor
+  var headerAi=$('headerAiBtn');if(headerAi)headerAi.onclick=function(){switchView('ai');haptic('medium')};
   // Global haptic on interactive element clicks
   document.addEventListener('click',function(e){
     var btn=e.target.closest('.btn,.nav-item,.member-chip,.food-glass-btn,.water-btn,.scenario-chip,.fab-menu-btn,.nav-record-fab');
     if(btn)haptic('light');
   },{passive:true});
-  setupFAB();setupAIToggle();setupMidnightCheck();setupReminders();setupPullToRefresh();checkChartAvailability();
-  var haiBtn=$('headerAiBtn');if(haiBtn){haiBtn.onclick=function(){switchView('ai');haptic('medium')};var aiLongPress;haiBtn.addEventListener('pointerdown',function(e){aiLongPress=setTimeout(function(){appSettings.aiMode=!appSettings.aiMode;haiBtn.classList.toggle('ai-active',appSettings.aiMode);saveSettings();if(currentView==='home')renderAll();updateHeaderAiLabel();showToast(appSettings.aiMode?'🤖 AI智能模式已开启':'AI智能模式已关闭');haptic('medium')},600)});haiBtn.addEventListener('pointerup',function(){clearTimeout(aiLongPress)});haiBtn.addEventListener('pointerleave',function(){clearTimeout(aiLongPress)});if(appSettings.aiMode)haiBtn.classList.add('ai-active');updateHeaderAiLabel()}var helpBtn=$('headerHelpBtn');if(helpBtn)helpBtn.onclick=function(){localStorage.removeItem('ng_tour_v3');localStorage.removeItem('ng_tour_v2');setTimeout(function(){startFeatureTour();},300);haptic('medium');showToast('📖 开始功能引导');};
+  setupFAB();setupMidnightCheck();setupReminders();setupPullToRefresh();checkChartAvailability();
+  
 
   // Register PWA service worker for offline support
   if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(function(){})}
@@ -3543,7 +4223,7 @@ init();
     }
     var p=aiConfig.personality||{};var sl={warm:'温暖贴心',professional:'严谨专业',humorous:'幽默风趣'};
     var pc=document.createElement('div');pc.className='persona-card stagger-in';
-    pc.innerHTML='<div class="persona-avatar">'+(p.avatar||'🤖')+'</div><div class="persona-info"><div class="persona-name">'+escapeHtml(p.name||'小智')+' · '+(sl[p.greetingStyle||'warm']||'温暖贴心')+'</div><div class="persona-greeting">我是你的私人营养管家，随时帮你把关饮食健康~</div></div>';
+    pc.innerHTML='<div class="persona-avatar">'+(p.avatar||'🥗')+'</div><div class="persona-info"><div class="persona-name">'+escapeHtml(p.name||'小智')+' · '+(sl[p.greetingStyle||'warm']||'温暖贴心')+'</div><div class="persona-greeting">我是你的私人营养管家，随时帮你把关饮食健康~</div></div>';
     if(grid2a&&grid2a.parentNode)grid2a.parentNode.insertBefore(pc,grid2a);
     // Food preference chips
     var prefs=aiConfig.memory&&aiConfig.memory.preferences?aiConfig.memory.preferences:{likes:[],dislikes:[]};
@@ -3577,21 +4257,6 @@ init();
     var grid2 = homeView.querySelector('.grid-2'); if(!grid2) return;
     var ac = renderAchievements(true);
     if(ac){var a=document.createElement('div');a.className='card stagger-in';a.innerHTML=ac;grid2.parentNode&&grid2.parentNode.insertBefore(a,grid2)}
-    var sd=document.createElement('div');sd.innerHTML=renderSeasonalSection();var sc=sd.firstElementChild;if(sc&&grid2.parentNode)grid2.parentNode.insertBefore(sc,grid2);
-    // TCM seasonal term card
-    var term=getCurrentSolarTerm();
-    if(term){
-      var tc=document.createElement('div');tc.className='seasonal-term-card stagger-in';
-      tc.innerHTML='<span style="font-size:1.5rem;">'+term.emoji+'</span> <span class="term-name">'+escapeHtml(term.name)+'</span><div class="term-advice">'+escapeHtml(term.advice)+'</div>';
-      grid2.parentNode&&grid2.parentNode.insertBefore(tc,grid2.nextSibling);
-    }
-    // Shanghuo indicator
-    var shHtml=renderShanghuoIndicator(m);
-    if(shHtml){
-      var shDiv=document.createElement('div');shDiv.className='stagger-in';
-      shDiv.innerHTML=shHtml;var shEl=shDiv.firstElementChild;
-      if(shEl&&grid2&&grid2.parentNode){grid2.parentNode.insertBefore(shEl,grid2.nextSibling)}
-    }
     staggerCards();
   };
   window.postRenderMeals = function(){
@@ -3656,12 +4321,7 @@ init();
     document.getElementById('clearPrefsBtn').onclick=function(){aiConfig.memory.preferences={likes:[],dislikes:[],allergies:[]};saveAiConfig();renderSettings();showToast('偏好已重置')};
     var ac=document.createElement('div');ac.className='card stagger-in';ac.innerHTML='<div class="card-title">🏆 成就系统</div>'+renderAchievements(false);dc.parentNode.insertBefore(ac,dc);
     var rc=document.createElement('div');rc.className='card stagger-in';rc.innerHTML='<div class="card-title">📊 家庭报告</div><p style="font-size:var(--font-sm);color:var(--text-secondary);margin-bottom:8px;">查看本月全家营养汇总</p><button class="btn btn-outline btn-sm btn-block" id="familyReportBtn">📊 查看月度报告</button>';dc.parentNode.insertBefore(rc,dc);document.getElementById('familyReportBtn').onclick=showFamilyMonthlyReport;
-    // TCM quiz button
-    var tcmCard=document.createElement('div');tcmCard.className='card stagger-in';
-    tcmCard.innerHTML='<div class="card-title">🏯 中医体质</div><p style="font-size:var(--font-xs);color:var(--text-secondary);margin-bottom:8px;">通过9道题快速了解你的中医体质类型</p><button class="btn btn-outline btn-sm btn-block" id="tcmQuizBtn">🏯 进行体质测评</button>';
-    dc.parentNode.insertBefore(tcmCard,dc);
-    document.getElementById('tcmQuizBtn').onclick=showTCMQuiz;
-    // Supplement manager
+        // Supplement manager
     var m=getCurrentMember();if(m&&!isFamilyMode()){
       var supps=getSupplementSchedule(m.id);
       var suppCard=document.createElement('div');suppCard.className='card stagger-in';

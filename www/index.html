@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>智食安 NutriGuard · 全家膳食AI管家</title>
+<meta name="description" content="AI驱动的全家膳食管家 — 分龄定制、三色评级、拍照识别、慢病管理。记录每一餐，守护全家健康。">
+<meta name="keywords" content="膳食管理,营养评分,AI饮食,家庭健康,慢病饮食,食物识别,卡路里计算">
+<meta name="author" content="NutriGuard">
+
+<!-- Open Graph / Social -->
+<meta property="og:title" content="智食安 NutriGuard · 全家膳食AI管家">
+<meta property="og:description" content="AI驱动的全家膳食管家，记录每一餐，守护全家健康。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="智食安 NutriGuard">
+
+<!-- PWA Meta -->
+<meta name="theme-color" content="#2b8a5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="智食安">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="manifest" href="manifest.json">
+
+<script src="chart.umd.min.js"></script>
+<link rel="stylesheet" href="nutriguard.css">
+</head>
+<body>
+
+<div class="phone" id="app">
+
+  <!-- Header -->
+  <div class="header" id="appHeader">
+    <div class="header-top">
+      <h1>🥗 智食安</h1>
+      <button class="header-ai-btn" id="headerAiBtn" title="AI智能顾问">🤖 AI顾问</button>
+    </div>
+    <div class="date" id="dateDisplay"></div>
+    <div class="member-scroll" id="memberListContainer"></div>
+  </div>
+
+  <!-- Content Area -->
+  <div class="content" id="mainContent">
+    <div class="pull-indicator" id="pullIndicator">↓ 下拉刷新</div>
+    <div class="view active" id="view-home"></div>
+    <div class="view" id="view-ai"></div>
+    <div class="view" id="view-meals"></div>
+    <div class="view" id="view-stats"></div>
+    <div class="view" id="view-plan"></div>
+    <div class="view" id="view-history"></div>
+    <div class="view" id="view-settings"></div>
+  </div>
+
+  <!-- Floating Action Button -->
+  <div class="fab-backdrop" id="fabBackdrop"></div>
+  <div class="fab-float" id="fabFloat">+</div>
+  <div class="fab-menu" id="fabMenu">
+    <div class="fab-menu-item" id="fabCamera">
+      <span class="fab-menu-label">📷 拍照识别</span>
+      <button class="fab-menu-btn camera">📷</button>
+    </div>
+    <div class="fab-menu-item" id="fabManual">
+      <span class="fab-menu-label">🍽️ 手动记录</span>
+      <button class="fab-menu-btn manual">🍽️</button>
+    </div>
+  </div>
+
+  <!-- Footer Navigation -->
+  <div class="footer-nav" id="footerNav">
+    <button class="nav-item active" data-view="home"><span class="nav-icon">🏠</span>首页</button>
+    <button class="nav-item" data-view="meals"><span class="nav-icon">🍽️</span>记录</button>
+    <button class="nav-item" data-view="stats"><span class="nav-icon">📊</span>分析</button>
+    <button class="nav-item" data-view="plan"><span class="nav-icon">📋</span>计划</button>
+    <button class="nav-item nav-item-desktop" data-view="history"><span class="nav-icon">📅</span>历史</button>
+    <button class="nav-item" data-view="settings"><span class="nav-icon">⚙️</span>设置</button>
+  </div>
+
+  <!-- Hidden file input for photo -->
+  <input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none">
+
+</div>
+
+<!-- Toast Container -->
+<div class="toast-container" id="toastContainer"></div>
+
+<!-- Modal Placeholder -->
+<div id="modalPlaceholder"></div>
+
+<script src="nutriguard.js"></script>
+</body>
+</html>
